@@ -1,29 +1,35 @@
 cff-version: 1.2.0
 message: "If you use this software or methodology in your research, please cite it using the metadata below."
 type: software
-title: "Dual-Field Reduced-Order Modeling for Load-Agnostic Static Simulation and Boundary Stress Reconstruction"
-version: 1.1.0
-date-released: 2026-11-17
+title: "Dual-Basis Reduced-Order Modeling with Strain-Energy-Norm Greedy and Boundary-Clustered Snapshot Curation for Load-Agnostic 3D Structural Stress Reconstruction"
+version: 2.0.0
+date-released: 2026-12-29
 license: MIT
 repository-code: "https://github.com/soepyaeaung13579-cyber/Dual-ROM"
 url: "https://github.com/soepyaeaung13579-cyber/Dual-ROM"
 authors:
   - family-names: "Aung"
     given-names: "Soe Pyae"
-  - name: "CSE Lab"
+    affiliation: "School of Integrated Innovative Technology (SIITec), King Mongkut's Institute of Technology Ladkrabang"
+  - family-names: "Thongsri"
+    given-names: "Jatuporn"
+    affiliation: "School of Integrated Innovative Technology (SIITec), King Mongkut's Institute of Technology Ladkrabang"
 keywords:
   - Reduced-Order Modeling
+  - Dual-Basis ROM
+  - Strain-Energy-Norm Greedy Sampling
   - Proper Orthogonal Decomposition
   - Finite Element Analysis
   - 3D Continuum Elasticity
+  - Hexa20 Solid Elements
   - Boundary Stress Reconstruction
-  - Digital Twin
 preferred-citation:
   type: article
-  title: "Dual-Field Reduced-Order Modeling for Load-Agnostic Static Simulation and Boundary Stress Reconstruction"
+  title: "Dual-Basis Reduced-Order Modeling with Strain-Energy-Norm Greedy and Boundary-Clustered Snapshot Curation for Load-Agnostic 3D Structural Stress Reconstruction"
   authors:
     - family-names: "Aung"
       given-names: "Soe Pyae"
-    - name: "CSE Lab"
-  journal: "Advanced Modeling and Simulation in Engineering Sciences"
+    - family-names: "Thongsri"
+      given-names: "Jatuporn"
   year: 2026
+  notes: "Manuscript submitted for publication"

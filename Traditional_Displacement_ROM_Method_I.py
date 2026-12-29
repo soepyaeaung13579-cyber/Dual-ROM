@@ -1,12 +1,13 @@
 """
 Traditional Displacement ROM for 3D Structural Bending Analysis
-======================================================
-This script implements the conventional Displacement ROM approach 
-(Method I), where only displacement is projected, and stresses are 
-recomputed online using the full strain-displacement operator.
+===============================================================
+This script implements the conventional Displacement-Only POD-ROM approach
+(Method I), where only displacement is projected onto the reduced subspace,
+and 3D stresses are recovered online via the full element-level
+strain-displacement operator and Gauss-point least-squares extrapolation.
 
 Author: CSE Lab
-Version: 1.0.0
+Version: 1.2.0
 License: MIT
 """
 
@@ -14,246 +15,67 @@ import os
 os.environ["QT_API"] = "pyqt6"
 
 import sys
+import gc
 import time
-import vtk
+import traceback
+
 import numpy as np
 import scipy.sparse as sp
-from scipy.sparse.linalg import spsolve                       
+from scipy.sparse.linalg import spsolve
 import scipy.sparse.linalg as spla
-import scipy.linalg as la
-from scipy.integrate import cumulative_trapezoid              
 import pyvista as pv
-from pyvistaqt import QtInteractor                              
-import gc  # Added for memory management
+from pyvistaqt import QtInteractor
 
-from PyQt6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, 
-                             QFormLayout, QPushButton, QMessageBox, QInputDialog, QGridLayout, 
-                             QTableWidgetItem, QLabel, QLineEdit, QComboBox, QTextEdit, 
-                             QSlider, QCheckBox, QSplitter, QSizePolicy, QGroupBox, QTableWidget, 
-                             QStackedWidget, QListWidget, QFileDialog, QTabWidget, QFrame, QProgressDialog, QDialog, QProgressBar, QHeaderView) # <--- Added QProgressDialog, QDialog, QProgressBar!
-
-from PyQt6.QtCore import Qt, QTime, QUrl, QTimer
-from PyQt6.QtGui import QFont, QAction, QDesktopServices, QPixmap
+from PyQt6.QtWidgets import (
+    QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
+    QFormLayout, QPushButton, QMessageBox,
+    QLabel, QLineEdit, QComboBox, QTextEdit, QSlider, QCheckBox, QSplitter,
+    QSizePolicy, QStackedWidget, QProgressDialog
+)
+from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QFont
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
 from matplotlib.figure import Figure
-import pickle
-from datetime import datetime
-import traceback
-import serial
-import serial.tools.list_ports  # Auto-detect COM ports
-
-from PyQt6.QtCore import QThread, pyqtSignal
 
 
 # =========================================================================
-# PROFESSIONAL COLOR SCHEME & STYLING CONSTANTS
-# =========================================================================
-class ProfessionalTheme:
-    """Professional color palette for the Digital Twin application."""
-    
-    # Primary Colors
-    PRIMARY_BLUE = "#1e3a5f"
-    DARK_BLUE = "#0f1f2e"
-    ACCENT_BLUE = "#2980b9"
-    BRIGHT_BLUE = "#3498db"
-
-    # Secondary Colors
-    SUCCESS_GREEN = "#27ae60"
-    HOVER_GREEN = "#229954"
-    WARNING_ORANGE = "#e67e22"
-    DANGER_RED = "#e74c3c"
-    ERROR_RED = "#c0392b"
-    INFO_PURPLE = "#8e44ad"
-
-    # Neutral Colors
-    BACKGROUND_LIGHT = "#f5f6fa"
-    BACKGROUND_MEDIUM = "#ecf0f1"
-    BACKGROUND_DARK = "#2c3e50"
-    TEXT_DARK = "#1a1a1a"
-    TEXT_LIGHT = "#ecf0f1"
-    TEXT_GRAY = "#7f8c8d"
-    BORDER_COLOR = "#bdc3c7"
-    BORDER_LIGHT = "#d5dbdb"
-
-    # Console Styling
-    CONSOLE_BG = "#1e1e1e"
-    CONSOLE_TEXT = "#00ff00"
-    SHADOW_COLOR = "rgba(0, 0, 0, 0.15)"
-
-    @staticmethod
-    def create_header_widget(title_text, logo_path="CSE IMAGE.png"): # pyright: ignore[reportMissingParameterType, reportUnknownParameterType]
-        """
-        Creates a professional header widget with logo and title.
-        
-        Args:
-            title_text (str): Main title text to display
-            logo_path (str): Path to logo image file
-            
-        Returns:
-            QWidget: Styled header widget
-        """
-        header_widget = QWidget()
-        header_widget.setStyleSheet(f"""
-            QWidget {{
-                background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
-                    stop:0 {ProfessionalTheme.PRIMARY_BLUE},
-                    stop:1 {ProfessionalTheme.ACCENT_BLUE});
-                border-bottom: 3px solid {ProfessionalTheme.DARK_BLUE};
-            }}
-        """)
-        header_widget.setFixedHeight(100)
-
-        header_layout = QHBoxLayout(header_widget)
-        header_layout.setContentsMargins(20, 12, 20, 12)
-        header_layout.setSpacing(15)
-
-        # Logo
-        logo_label = QLabel()
-        logo_pixmap = QPixmap(logo_path)
-        if not logo_pixmap.isNull():
-            scaled_pixmap = logo_pixmap.scaled(
-                80, 80,
-                Qt.AspectRatioMode.KeepAspectRatio,
-                Qt.TransformationMode.SmoothTransformation
-            )
-            logo_label.setPixmap(scaled_pixmap)
-        header_layout.addWidget(logo_label)
-
-        # Title Section
-        title_layout = QVBoxLayout()
-        title_layout.setSpacing(4)
-
-        title_label = QLabel(title_text)                                # pyright: ignore[reportUnknownArgumentType]
-        title_label.setFont(QFont("Segoe UI", 18, QFont.Weight.Bold))
-        title_label.setStyleSheet(f"color: {ProfessionalTheme.TEXT_LIGHT};")
-        title_layout.addWidget(title_label)
-
-        subtitle_label = QLabel("Digital Twin Monitoring System")
-        subtitle_label.setFont(QFont("Segoe UI", 11))
-        subtitle_label.setStyleSheet("color: #e8eef7; font-weight: 400;")
-        title_layout.addWidget(subtitle_label)
-        title_layout.addStretch()
-
-        header_layout.addLayout(title_layout, 1)
-        header_layout.addStretch()
-
-        return header_widget
-
-    @staticmethod
-    def apply_professional_panel_style(widget):                       
-        """
-        Applies professional panel styling to a group box.
-        
-        Args:
-            widget (QGroupBox): The widget to style
-        """
-        if isinstance(widget, QGroupBox):
-            widget.setStyleSheet(f"""
-                QGroupBox {{
-                    font-weight: 600;
-                    border: 1px solid {ProfessionalTheme.BORDER_LIGHT};
-                    border-radius: 8px;
-                    margin-top: 10px;
-                    background-color: #ffffff;
-                    padding: 12px;
-                }}
-                QGroupBox::title {{
-                    subcontrol-origin: margin;
-                    left: 15px;
-                    padding: 0 5px;
-                    color: {ProfessionalTheme.PRIMARY_BLUE};
-                    font-weight: bold;
-                    font-size: 11pt;
-                }}
-            """)
-
-    @staticmethod
-    def create_button_style(bg_color, text_color="white", hover_color=None, width=None): # pyright: ignore[reportMissingParameterType, reportUnknownParameterType]
-        """
-        Factory method to create professional button styles.
-        
-        Args:
-            bg_color (str): Background color in hex format
-            text_color (str): Text color in hex format
-            hover_color (str): Hover state color (auto-darkened if None)
-            width (int): Optional minimum button width in pixels
-            
-        Returns:
-            str: CSS stylesheet string
-        """
-        if hover_color is None:
-            # Auto-darken for hover effect
-            color_hex = bg_color.replace("#", "")                           
-            r = int(color_hex[0:2], 16)                                     
-            g = int(color_hex[2:4], 16)                                     
-            b = int(color_hex[4:6], 16)                                    
-            r, g, b = max(0, r - 20), max(0, g - 20), max(0, b - 20)
-            hover_color = f"#{r:02x}{g:02x}{b:02x}"
-
-        width_str = f"min-width: {width}px;" if width else ""
-        return f"""
-            QPushButton {{
-                background-color: {bg_color};
-                color: {text_color};
-                font-weight: bold;
-                padding: 8px 14px;
-                border: none;
-                border-radius: 5px;
-                font-size: 10pt;
-                {width_str}
-            }}
-            QPushButton:hover {{
-                background-color: {hover_color};
-                border: 1px solid {ProfessionalTheme.TEXT_DARK};
-            }}
-            QPushButton:pressed {{
-                background-color: {hover_color};
-                padding: 9px 13px;
-            }}
-            QPushButton:disabled {{
-                background-color: #ccc;
-                color: #999;
-            }}
-        """
-
-# ===============================================
-# 1. OFFLINE STUDIO (MODULE 1) - ANSYS WORKBENCH STYLE
+# OFFLINE STUDIO (MODULE 1) - WORKFLOW TREE INTERFACE
 # =========================================================================
 class OfflinePreparationStudio(QMainWindow):
-    """The Main Offline Studio, utilizing a Workflow Tree instead of Tabs."""
-    
+    """Main Offline FEM / Traditional Displacement-ROM Studio (Method I)."""
+
     def closeEvent(self, event):
         """Cleanly shut down all PyVista OpenGL windows to prevent handle errors on exit."""
-        pyvista_plotters = ['UIAxes', 'UIAxes2', 'UIAxes3', 'UIAxes_3D_Validation', 'UIAxes5', 'UIAxes6', 'UIAxes9', 'UIAxes10', 'UIAxes11']
+        pyvista_plotters = ['UIAxes', 'UIAxes2', 'UIAxes3', 'UIAxes5', 'UIAxes6', 'UIAxes9', 'UIAxes10', 'UIAxes11']
         for plotter_name in pyvista_plotters:
             if hasattr(self, plotter_name):
                 plotter = getattr(self, plotter_name)
                 if plotter is not None:
-                    try: plotter.close()
-                    except Exception: pass
-        event.accept()    
+                    try:
+                        plotter.close()
+                    except Exception:
+                        pass
+        event.accept()
 
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Module 1: FEM / ROM Offline Studio")
+        self.setWindowTitle("Traditional Displacement ROM Studio (Method I)")
         self.setGeometry(100, 100, 1400, 900)
-        
-        self.geometry = {'Lx': 0.5, 'Ly': 0.015, 'Lz': 0.003}
-        self.material = {'E': 68e9, 'nu': 0.33, 'rho': 7850}
-        self.mesh_params = {'nx': 50, 'ny': 10, 'nz': 10}
-        self.settings = {'Integration': 'Full'}
-        self.element_type = 'Hexa8'
+
+        self.geometry = {'Lx': 0.5, 'Ly': 0.015, 'Lz': 0.005}
+        self.material = {'E': 68e9, 'nu': 0.30, 'rho': 7850}
+        self.mesh_params = {'nx': 50, 'ny': 5, 'nz': 5}
+        self.settings = {'Integration': '14point'}
+        self.element_type = 'Hexa20'
         self.beam_type = 'Cantilever'
-        self.BEAM_H, self.BEAM_L = self.geometry['Lz'], self.geometry['Lx']
-        self.exp_u_input=None
         self.node_coords = None; self.element_connectivity = None; self.mesh_info = {}
         self.bc_info = {}; self.loads = {}
         self.K_global = None; self.F_global = None; self.K_reduced = None; self.F_reduced = None
-        self.D_mat = None; self.B_global = None; self.U_full = None; self.S_max = None
+        self.D_mat = None; self.B_global = None; self.U_full = None
         self.Sigma_Final2 = None
         self.sigma_gauss_all = None
-        self.Phi = None; self.Phi_nodal_stress = None; self.K_rom = None; self.DT_Bank = []
-        self.BC={}
+        self.Phi = None; self.Phi_nodal_stress = None; self.K_rom = None
+        self.BC = {}
         self.central_widget = QWidget()
         self.setCentralWidget(self.central_widget)
         
@@ -277,8 +99,7 @@ class OfflinePreparationStudio(QMainWindow):
             "3. Solve Model",
             "4. Post-Processing",
             "5. ROM Training",
-            "6. ROM Validation & Save",
-            "7. Out-of-Span Generalization"
+            "6. ROM Validation"
         ]
         
         self.step_buttons = []
@@ -355,7 +176,6 @@ class OfflinePreparationStudio(QMainWindow):
         self.stacked_widget.addWidget(self.create_panel4_post_processing())
         self.stacked_widget.addWidget(self.create_panel5_rom_training())
         self.stacked_widget.addWidget(self.create_panel6_rom_validation())
-        self.stacked_widget.addWidget(self.create_panel7_generalization())
 
     @staticmethod
     def m_to_mm(value_m):
@@ -400,7 +220,7 @@ class OfflinePreparationStudio(QMainWindow):
         reply = QMessageBox.question(self, 'Clear Data', 'Clear all project memory and graphics?', QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
         if reply == QMessageBox.StandardButton.Yes:
             self.clear_downstream_data('mesh')
-            self.node_coords = None; self.element_connectivity = None; self.DT_Bank = []
+            self.node_coords = None; self.element_connectivity = None
             
             # Wipe all graphics
             self.action_clear_panel1()
@@ -408,7 +228,6 @@ class OfflinePreparationStudio(QMainWindow):
             self.action_clear_panel4()
             self.action_clear_panel5()
             self.action_clear_panel6()
-            self.action_clear_panel7()
             
             # Force garbage collection
             gc.collect()
@@ -453,17 +272,8 @@ class OfflinePreparationStudio(QMainWindow):
         self.UIAxes10.clear(); self.UIAxes10.add_axes(); self.UIAxes10.update()
         self.UIAxes11.clear(); self.UIAxes11.add_axes(); self.UIAxes11.update()
 
-    def action_clear_panel7(self):
-        if hasattr(self, 'fig_gen'):
-            self.fig_gen.clf()
-            self.canvas_gen.draw_idle()
-        if hasattr(self, 'GenTable'):
-            self.GenTable.setRowCount(0)
-        if hasattr(self, 'GenSummaryTextArea'):
-            self.GenSummaryTextArea.clear()
-
     # =========================================================================
-    # UI PANELS 1-7
+    # UI PANELS 1-6
     # =========================================================================
     def create_panel1_geometry(self):
         panel = QWidget(); layout = QHBoxLayout(panel)
@@ -485,11 +295,13 @@ class OfflinePreparationStudio(QMainWindow):
         self.EsizezEditField = QLineEdit(str(self.mesh_params['nz'])); form.addRow("Esize.z:", self.EsizezEditField)
         
         self.Element_typeDropDown = QComboBox()
-        self.Element_typeDropDown.addItems(["Hexa8", "Hexa20", "Tet4", "Tet10"])
+        self.Element_typeDropDown.addItems(["Hexa8", "Hexa20"])
+        self.Element_typeDropDown.setCurrentText(self.element_type)
         form.addRow("Element_type:", self.Element_typeDropDown)
         
         self.IntpointDropDown = QComboBox()
-        self.IntpointDropDown.addItems(["Full", "Reduce","14point"])
+        self.IntpointDropDown.addItems(["Full", "Reduce", "14point"])
+        self.IntpointDropDown.setCurrentText(self.settings['Integration'])
         form.addRow("Int point:", self.IntpointDropDown)
         
         btn_mesh = QPushButton("Meshing"); btn_mesh.clicked.connect(self.MeshingButtonPushed)
@@ -517,15 +329,8 @@ class OfflinePreparationStudio(QMainWindow):
         
         vbox_beam = QVBoxLayout()
         vbox_beam.addWidget(QLabel("<b>Beam Type:</b>"))
-        self.BeamTypeDropDown = QComboBox(); self.BeamTypeDropDown.addItems(["Cantilever", "Fixed-Fixed", "Simply Supported", "Elastic Foundation"])
+        self.BeamTypeDropDown = QComboBox(); self.BeamTypeDropDown.addItems(["Cantilever", "Fixed-Fixed", "Simply Supported"])
         vbox_beam.addWidget(self.BeamTypeDropDown); top_layout.addLayout(vbox_beam)
-        
-        vbox_foundation = QVBoxLayout()
-        vbox_foundation.addWidget(QLabel("<b>Foundation K (N/m):</b>"))
-        self.FoundationStiffnessEditField = QLineEdit("1e6")
-        self.FoundationStiffnessEditField.setFixedWidth(100)
-        vbox_foundation.addWidget(self.FoundationStiffnessEditField)
-        top_layout.addLayout(vbox_foundation)
         
         vbox_pos = QVBoxLayout()
         beam_len = self.geometry.get('Lx', 1.0) if hasattr(self, 'geometry') else 1.0
@@ -575,50 +380,6 @@ class OfflinePreparationStudio(QMainWindow):
         btn_solve = QPushButton("Solve"); btn_solve.clicked.connect(self.SolveButtonPushed)
         self.ComputationalInfromationTextArea = QTextEdit(); self.ComputationalInfromationTextArea.setReadOnly(True)
         layout.addWidget(btn_solve); layout.addWidget(QLabel("Computational Information:")); layout.addWidget(self.ComputationalInfromationTextArea)
-        return panel
-
-
-        panel = QWidget(); layout = QHBoxLayout(panel)
-        left = QWidget(); left_layout = QVBoxLayout(left)
-        
-        # 1. Action Buttons
-        btn_val = QPushButton("Validation with Euler-Bernoulli Beam Theory")
-        btn_val.setStyleSheet("font-weight: bold; padding: 10px; background-color: #2b5797; color: white;")
-        btn_val.clicked.connect(self.ValidationwithEulierBernoullisBeamTheoryButtonPushed)
-        left_layout.addWidget(btn_val)
-
-        btn_clear = QPushButton("🗑️ Clear Validation Plots")
-        btn_clear.setStyleSheet("background-color: #7f8c8d; color: white; font-weight: bold; padding: 10px;")
-        btn_clear.clicked.connect(self.action_clear_panel4)
-        left_layout.addWidget(btn_clear)
-     
-        # 2. Validation Input (Physical Dial Gauge Value)
-        self.exp_u_input = QLineEdit("0.00")
-        self.exp_u_input.setFixedWidth(80)
-        
-        input_container = QHBoxLayout()
-        input_container.addWidget(QLabel("<b>Exp. Deflection (mm):</b>"))
-        input_container.addWidget(self.exp_u_input)
-        input_container.addStretch()
-        left_layout.addLayout(input_container)
-
-        # 3. 1D Plotting Area
-        left_layout.addWidget(QLabel("<b>1D Euler-Bernoulli Beam Theory Results</b>"))
-        self.fig_1d_validation = Figure(); self.canvas_1d_validation = FigureCanvas(self.fig_1d_validation)
-        left_layout.addWidget(self.canvas_1d_validation, stretch=2) 
-
-        # 4. Summary Text Area
-        left_layout.addWidget(QLabel("<b>Validation Summary</b>"))
-        self.ValidationSummaryTextArea = QTextEdit(); self.ValidationSummaryTextArea.setReadOnly(True)
-        self.ValidationSummaryTextArea.setStyleSheet("font-family: Courier; font-size: 12pt; background-color: #f4f4f4;")
-        left_layout.addWidget(self.ValidationSummaryTextArea, stretch=1)
-
-        # 5. 3D Plotting Area
-        right = QWidget(); right_layout = QVBoxLayout(right)
-        right_layout.addWidget(QLabel("<b>3D Solid Beam Results (Top: Bending, Bottom: Shear)</b>"))
-        self.UIAxes_3D_Validation = QtInteractor(right, shape=(2, 1)); right_layout.addWidget(self.UIAxes_3D_Validation)
-        
-        layout.addWidget(left, 4); layout.addWidget(right, 6)
         return panel
 
     def create_panel4_post_processing(self):
@@ -731,14 +492,6 @@ class OfflinePreparationStudio(QMainWindow):
         self.AccuracyResultsTextArea.setStyleSheet("font-family: Courier; font-size: 12pt; background-color: #f4f4f4;")
         form.addRow(self.AccuracyResultsTextArea)
 
-        self.SaveButton = QPushButton("Save ROM to Disk")
-        self.SaveButton.setStyleSheet("font-weight: bold; padding: 8px; background-color: #2e8b57; color: white;")
-        self.SaveButton.clicked.connect(self.SaveButtonPushed); form.addRow(self.SaveButton)
-
-        self.ClearBankButton = QPushButton("Clear ROM Bank")
-        self.ClearBankButton.setStyleSheet("font-weight: bold; padding: 8px; background-color: #b22222; color: white;")
-        self.ClearBankButton.clicked.connect(self.ClearBankButtonPushed); form.addRow(self.ClearBankButton)
-
 
         right = QSplitter(Qt.Orientation.Horizontal)
         fem_widget = QWidget()
@@ -763,80 +516,6 @@ class OfflinePreparationStudio(QMainWindow):
         right.addWidget(nmae_widget)
 
         layout.addWidget(left, 1); layout.addWidget(right, 3)
-        return panel
-
-    def create_panel7_generalization(self):
-        """Tab 7: Multi-Load Out-of-Span Generalization & Linear Independence Verification (Reviewer 2 Comment 2)."""
-        panel = QWidget(); main_layout = QVBoxLayout(panel)
-
-        # Top control bar
-        ctrl_bar = QHBoxLayout()
-        ctrl_bar.addWidget(QLabel("<b>Unseen Test Loads (N):</b>"))
-        self.NumUnseenLoadsEditField = QLineEdit("50"); self.NumUnseenLoadsEditField.setFixedWidth(55)
-        ctrl_bar.addWidget(self.NumUnseenLoadsEditField)
-
-        ctrl_bar.addWidget(QLabel("<b>Sampling Mode:</b>"))
-        self.GenSamplingModeDropDown = QComboBox()
-        self.GenSamplingModeDropDown.addItems([
-            "Strictly Out-of-Span Only (rank + 1)",
-            "Uniform Span Sweep (All Positions)"
-        ])
-        ctrl_bar.addWidget(self.GenSamplingModeDropDown)
-
-        ctrl_bar.addWidget(QLabel("<b>Test Load (N):</b>"))
-        self.GenLoadValueEditField = QLineEdit("-10"); self.GenLoadValueEditField.setFixedWidth(60)
-        ctrl_bar.addWidget(self.GenLoadValueEditField)
-
-        ctrl_bar.addWidget(QLabel("<b>Stress Component:</b>"))
-        self.GenStressTypeDropDown = QComboBox()
-        self.GenStressTypeDropDown.addItems(['Sigma_xx', 'Sigma_yy', 'Sigma_zz', 'Tau_xy', 'Tau_yz', 'Tau_zx'])
-        ctrl_bar.addWidget(self.GenStressTypeDropDown)
-
-        btn_run_gen = QPushButton("🚀 Run Out-of-Span Generalization Test")
-        btn_run_gen.setStyleSheet("font-weight: bold; padding: 8px 16px; background-color: #2b5797; color: white; border-radius: 4px;")
-        btn_run_gen.clicked.connect(self.RunGeneralizationStudyButtonPushed)
-        ctrl_bar.addWidget(btn_run_gen)
-
-        btn_export_csv = QPushButton("📋 Export CSV Table")
-        btn_export_csv.setStyleSheet("font-weight: bold; padding: 8px 14px; background-color: #27ae60; color: white; border-radius: 4px;")
-        btn_export_csv.clicked.connect(self.ExportGeneralizationCSVButtonPushed)
-        ctrl_bar.addWidget(btn_export_csv)
-
-        btn_clear_gen = QPushButton("🗑️ Clear")
-        btn_clear_gen.setStyleSheet("font-weight: bold; padding: 8px 12px; background-color: #7f8c8d; color: white; border-radius: 4px;")
-        btn_clear_gen.clicked.connect(self.action_clear_panel7)
-        ctrl_bar.addWidget(btn_clear_gen)
-        ctrl_bar.addStretch()
-        main_layout.addLayout(ctrl_bar)
-
-        # Bottom splitter: Left (Training Coords + Summary + Table), Right (2 Matplotlib Plots)
-        body_splitter = QSplitter(Qt.Orientation.Horizontal)
-
-        left_widget = QWidget(); left_vbox = QVBoxLayout(left_widget)
-        left_vbox.addWidget(QLabel("<b>1. Training Load Coordinates (x_train), Rank Proof & Statistical Summary:</b>"))
-        self.GenSummaryTextArea = QTextEdit(); self.GenSummaryTextArea.setReadOnly(True)
-        self.GenSummaryTextArea.setStyleSheet("font-family: Courier; font-size: 10pt; background-color: #f4f4f4;")
-        left_vbox.addWidget(self.GenSummaryTextArea, stretch=2)
-
-        left_vbox.addWidget(QLabel("<b>2. Per-Case Linear Independence & Error Table:</b>"))
-        self.GenTable = QTableWidget(0, 8)
-        self.GenTable.setHorizontalHeaderLabels([
-            "Case #", "x_test (mm)", "x / L", "Matrix Rank Status",
-            "Disp Err (%)", "Frobenius Err (%)", "Full NMAE (%)", "Excl. NMAE R>2h (%)"
-        ])
-        self.GenTable.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
-        left_vbox.addWidget(self.GenTable, stretch=3)
-        body_splitter.addWidget(left_widget)
-
-        right_widget = QWidget(); right_vbox = QVBoxLayout(right_widget)
-        right_vbox.addWidget(QLabel("<b>3. Generalization Error Profile & Statistical Distribution:</b>"))
-        self.fig_gen = Figure(figsize=(7, 6))
-        self.canvas_gen = FigureCanvas(self.fig_gen)
-        right_vbox.addWidget(self.canvas_gen)
-        body_splitter.addWidget(right_widget)
-
-        body_splitter.setSizes([650, 650])
-        main_layout.addWidget(body_splitter, stretch=1)
         return panel
 
 
@@ -880,12 +559,10 @@ class OfflinePreparationStudio(QMainWindow):
         self.mesh_params['nx'] = int(self.EsizexEditField.text())
         self.mesh_params['ny'] = int(self.EsizeyEditField.text())
         self.mesh_params['nz'] = int(self.EsizezEditField.text())
-        self.foundation_stiffness = float(self.FoundationStiffnessEditField.text()) if hasattr(self, 'FoundationStiffnessEditField') else 1e6
         
         self.generate_mesh_3d()
         
-        if 'Hexa' in self.element_type: n_vis, vtk_type = 8, pv.CellType.HEXAHEDRON
-        else: n_vis, vtk_type = 4, pv.CellType.TETRA
+        n_vis, vtk_type = 8, pv.CellType.HEXAHEDRON
             
         vis_connectivity = self.element_connectivity[:, :n_vis]
         cells_dict = {vtk_type: vis_connectivity}
@@ -902,40 +579,8 @@ class OfflinePreparationStudio(QMainWindow):
         self.UIAxes2.update()
         
         self.MeshinfoTextArea.setText(f"Element Type: {self.element_type}\nTotal nodes: {self.mesh_info['num_nodes']}\nTotal elements: {self.mesh_info['num_elements']}")
-        
-    def _apply_square_hole(self, node_coords, connectivity, Lx, Ly, hole_params):
-        if hole_params is None:
-            hole_params = {'size': 0.0, 'cx': 0.0, 'cy': 0.0}
-        hole_size = hole_params.get('size', 0.0)
-        if hole_size <= 0.0:
-            return node_coords, connectivity
 
-        cx = hole_params.get('cx', Lx / 2.0)
-        cy = hole_params.get('cy', Ly / 2.0)
-        if connectivity.size == 0:
-            return node_coords, connectivity
-
-        half_size = hole_size / 2.0
-        elem_nodes = node_coords[connectivity]
-        inside_nodes = (
-            (elem_nodes[:, :, 0] >= cx - half_size) &
-            (elem_nodes[:, :, 0] <= cx + half_size) &
-            (elem_nodes[:, :, 1] >= cy - half_size) &
-            (elem_nodes[:, :, 1] <= cy + half_size)
-        )
-        remove_element = np.all(inside_nodes, axis=1)
-        kept_conn = connectivity[~remove_element]
-        if kept_conn.size == 0:
-            return np.empty((0, 3), dtype=float), np.empty((0, connectivity.shape[1]), dtype=int)
-
-        used_nodes = np.unique(kept_conn)
-        node_map = -np.ones(node_coords.shape[0], dtype=int)
-        node_map[used_nodes] = np.arange(len(used_nodes))
-        new_coords = node_coords[used_nodes]
-        new_conn = node_map[kept_conn]
-        return new_coords, new_conn
-
-    def generate_hexa8_mesh(self, Lx, Ly, Lz, nx, ny, nz, hole_params=None):
+    def generate_hexa8_mesh(self, Lx, Ly, Lz, nx, ny, nz):
         x = np.linspace(0, Lx, nx + 1)
         y = np.linspace(0, Ly, ny + 1)
         z = np.linspace(0, Lz, nz + 1)
@@ -953,11 +598,10 @@ class OfflinePreparationStudio(QMainWindow):
                     elems.append([n1, n2, n3, n4, n1+1, n2+1, n3+1, n4+1])
                     
         connectivity = np.array(elems, dtype=int)
-        node_coords, connectivity = self._apply_square_hole(node_coords, connectivity, Lx, Ly, hole_params)
         return node_coords, connectivity, {'num_nodes': len(node_coords), 'num_elements': len(connectivity), 'nodes_per_element': 8}
 
-    def generate_hexa20_mesh(self, Lx, Ly, Lz, nx, ny, nz, hole_params=None):
-        hex8_nodes, hex8_conn, _ = self.generate_hexa8_mesh(Lx, Ly, Lz, nx, ny, nz, hole_params)
+    def generate_hexa20_mesh(self, Lx, Ly, Lz, nx, ny, nz):
+        hex8_nodes, hex8_conn, _ = self.generate_hexa8_mesh(Lx, Ly, Lz, nx, ny, nz)
         num_hex8 = len(hex8_conn)
         edge_map = {}; mid_node_counter = len(hex8_nodes); mid_nodes_list = []
         connectivity = np.zeros((num_hex8, 20), dtype=int)
@@ -979,51 +623,16 @@ class OfflinePreparationStudio(QMainWindow):
         node_coords = np.vstack((hex8_nodes, np.array(mid_nodes_list))) if mid_nodes_list else hex8_nodes
         return node_coords, connectivity, {'num_nodes': len(node_coords), 'num_elements': num_hex8, 'nodes_per_element': 20}
 
-    def generate_tet4_mesh(self, Lx, Ly, Lz, nx, ny, nz, hole_params=None):
-        hex_nodes, hex_conn, _ = self.generate_hexa8_mesh(Lx, Ly, Lz, nx, ny, nz, hole_params)
-        num_hex = len(hex_conn); connectivity = np.zeros((num_hex * 5, 4), dtype=int)
-        
-        tet_count = 0
-        for h in range(num_hex):
-            n = hex_conn[h, :]
-            tets = [[n[0], n[1], n[3], n[4]], [n[1], n[2], n[3], n[6]], [n[1], n[4], n[5], n[6]], [n[3], n[4], n[6], n[7]], [n[1], n[3], n[4], n[6]]]
-            connectivity[tet_count:tet_count+5, :] = tets
-            tet_count += 5
-            
-        return hex_nodes, connectivity, {'num_nodes': len(hex_nodes), 'num_elements': len(connectivity), 'nodes_per_element': 4}
-
-    def generate_tet10_mesh(self, Lx, Ly, Lz, nx, ny, nz, hole_params=None):
-        tet4_nodes, tet4_conn, _ = self.generate_tet4_mesh(Lx, Ly, Lz, nx, ny, nz, hole_params)
-        num_tet4 = len(tet4_conn)
-        edge_map = {}; mid_node_counter = len(tet4_nodes); mid_nodes_list = []
-        connectivity = np.zeros((num_tet4, 10), dtype=int)
-        edges = np.array([[0,1], [1,2], [0,2], [0,3], [1,3], [2,3]])
-        
-        for e in range(num_tet4):
-            corners = tet4_conn[e, :]
-            mid_nodes = np.zeros(6, dtype=int)
-            for edge_idx in range(6):
-                n1, n2 = corners[edges[edge_idx, 0]], corners[edges[edge_idx, 1]]
-                edge_key = tuple(sorted([n1, n2]))
-                if edge_key in edge_map: mid_nodes[edge_idx] = edge_map[edge_key]
-                else:
-                    mid_nodes_list.append((tet4_nodes[n1] + tet4_nodes[n2]) / 2.0)
-                    mid_nodes[edge_idx] = edge_map[edge_key] = mid_node_counter
-                    mid_node_counter += 1
-            connectivity[e, :4] = corners; connectivity[e, 4:] = mid_nodes
-            
-        node_coords = np.vstack((tet4_nodes, np.array(mid_nodes_list))) if mid_nodes_list else tet4_nodes
-        return node_coords, connectivity, {'num_nodes': len(node_coords), 'num_elements': num_tet4, 'nodes_per_element': 10}
-
     def generate_mesh_3d(self):
         Lx, Ly, Lz = self.geometry['Lx'], self.geometry['Ly'], self.geometry['Lz']
         nx, ny, nz = self.mesh_params['nx'], self.mesh_params['ny'], self.mesh_params['nz']
-        hole_params = getattr(self, 'hole_params', None)
         
-        if self.element_type == 'Hexa8': self.node_coords, self.element_connectivity, self.mesh_info = self.generate_hexa8_mesh(Lx, Ly, Lz, nx, ny, nz, hole_params)
-        elif self.element_type == 'Hexa20': self.node_coords, self.element_connectivity, self.mesh_info = self.generate_hexa20_mesh(Lx, Ly, Lz, nx, ny, nz, hole_params)
-        elif self.element_type == 'Tet4': self.node_coords, self.element_connectivity, self.mesh_info = self.generate_tet4_mesh(Lx, Ly, Lz, nx, ny, nz, hole_params)
-        elif self.element_type == 'Tet10': self.node_coords, self.element_connectivity, self.mesh_info = self.generate_tet10_mesh(Lx, Ly, Lz, nx, ny, nz, hole_params)
+        if self.element_type == 'Hexa8':
+            self.node_coords, self.element_connectivity, self.mesh_info = self.generate_hexa8_mesh(Lx, Ly, Lz, nx, ny, nz)
+        elif self.element_type == 'Hexa20':
+            self.node_coords, self.element_connectivity, self.mesh_info = self.generate_hexa20_mesh(Lx, Ly, Lz, nx, ny, nz)
+        else:
+            raise ValueError(f"Unsupported element type: {self.element_type}. Supported: Hexa8, Hexa20.")
             
         self.mesh_info['element_type'] = self.element_type
    
@@ -1062,9 +671,7 @@ class OfflinePreparationStudio(QMainWindow):
             num_dof = num_nodes * dof_per_node
             
             integration_type = self.settings.get('Integration', 'Full').lower()
-            if self.element_type == 'Tet4': num_gp = 1
-            elif self.element_type == 'Tet10': num_gp = 4 if integration_type == 'full' else 1
-            elif self.element_type == 'Hexa8': num_gp = 8 if integration_type == 'full' else 1
+            if self.element_type == 'Hexa8': num_gp = 8 if integration_type == 'full' else 1
             elif self.element_type == 'Hexa20': num_gp = 27 if integration_type == 'full' else (8 if integration_type=='reduce' else 14) 
             else: raise ValueError(f"Unknown element type: {self.element_type}")
 
@@ -1163,7 +770,6 @@ class OfflinePreparationStudio(QMainWindow):
         elem_type_lower = element_type.lower()
         if elem_type_lower == 'hexa8': face_defs = [[0, 3, 2, 1], [4, 5, 6, 7], [0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7]]
         elif elem_type_lower == 'hexa20': face_defs = [[0, 3, 2, 1, 11, 10, 9, 8], [4, 5, 6, 7, 12, 13, 14, 15], [0, 1, 5, 4, 8, 17, 12, 16], [1, 2, 6, 5, 9, 18, 13, 17], [2, 3, 7, 6, 10, 19, 14, 18], [3, 0, 4, 7, 11, 16, 15, 19]]
-        elif elem_type_lower in ['tet4', 'tet10']: face_defs = [[0, 1, 2], [0, 3, 1], [1, 3, 2], [2, 3, 0]]
         else: raise ValueError(f'Element type {element_type} not supported')
             
         if 'traction_nodes' in loads and len(loads['traction_nodes']) > 0:
@@ -1177,89 +783,10 @@ class OfflinePreparationStudio(QMainWindow):
     
     def compute_element_matrices_3d(self, element_type, elem_coords, elem_loads, settings):
         type_lower = element_type.lower()
-        if type_lower == 'tet4': Ke, Fb, Fs, Fl, F_total, D, Be_all = self.Tet4_Element_Routine(self.material, elem_coords, elem_loads, settings)
-        elif type_lower == 'tet10': Ke, Fb, Fs, Fl, F_total, D, Be_all = self.Tet10_Element_Routine(self.material, elem_coords, elem_loads, settings)
-        elif type_lower == 'hexa8': Ke, Fb, Fs, Fl, F_total, D, Be_all = self.Hexa8_Element_Routine(self.material, elem_coords, elem_loads, settings)
+        if type_lower == 'hexa8': Ke, Fb, Fs, Fl, F_total, D, Be_all = self.Hexa8_Element_Routine(self.material, elem_coords, elem_loads, settings)
         elif type_lower == 'hexa20': Ke, Fb, Fs, Fl, F_total, D, Be_all = self.Hexa20_Element_Routine(self.material, elem_coords, elem_loads, settings)
         else: raise ValueError(f'Element type "{element_type}" not recognized.')
-        return Ke, F_total, D, Be_all     
-
-    def _add_foundation_stiffness_surface(self, Ke, Coord, foundation_stiffness, face_node_indices):
-        if foundation_stiffness <= 0.0 or len(face_node_indices) == 0:
-            return Ke
-
-        face_nodes_xy = Coord[face_node_indices, :2]
-        face_dofs = [int(node_idx) * 3 + 2 for node_idx in face_node_indices]
-        if len(face_node_indices) not in (4, 8):
-            return Ke
-
-        gauss_points = np.array([-1.0 / np.sqrt(3.0), 1.0 / np.sqrt(3.0)])
-        weights = np.array([1.0, 1.0])
-        num_nodes = len(face_node_indices)
-
-        for xi in gauss_points:
-            for eta in gauss_points:
-                if num_nodes == 4:
-                    N = np.array([
-                        0.25 * (1.0 - xi) * (1.0 - eta),
-                        0.25 * (1.0 + xi) * (1.0 - eta),
-                        0.25 * (1.0 + xi) * (1.0 + eta),
-                        0.25 * (1.0 - xi) * (1.0 + eta),
-                    ])
-                    dN_dxi = np.array([
-                        -0.25 * (1.0 - eta),
-                        0.25 * (1.0 - eta),
-                        0.25 * (1.0 + eta),
-                        -0.25 * (1.0 + eta),
-                    ])
-                    dN_deta = np.array([
-                        -0.25 * (1.0 - xi),
-                        -0.25 * (1.0 + xi),
-                        0.25 * (1.0 + xi),
-                        0.25 * (1.0 - xi),
-                    ])
-                else:
-                    corner_coords = np.array([[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]])
-                    N = np.zeros(8)
-                    dN_dxi = np.zeros(8)
-                    dN_deta = np.zeros(8)
-                    for n in range(4):
-                        xi_i, eta_i = corner_coords[n]
-                        N[n] = 0.25 * (1.0 + xi * xi_i) * (1.0 + eta * eta_i) * (xi * xi_i + eta * eta_i - 1.0)
-                        dN_dxi[n] = 0.25 * xi_i * (1.0 + eta * eta_i) * (2.0 * xi * xi_i + eta * eta_i)
-                        dN_deta[n] = 0.25 * eta_i * (1.0 + xi * xi_i) * (2.0 * eta * eta_i + xi * xi_i)
-
-                    mid_coords = np.array([[0.0, -1.0], [1.0, 0.0], [0.0, 1.0], [-1.0, 0.0]])
-                    for n, (xi_i, eta_i) in enumerate(mid_coords, start=4):
-                        if np.isclose(eta_i, -1.0):
-                            N[n] = 0.5 * (1.0 - xi * xi) * (1.0 + eta * eta_i)
-                            dN_dxi[n] = -xi * (1.0 + eta * eta_i)
-                            dN_deta[n] = -0.5 * (1.0 - xi * xi)
-                        elif np.isclose(xi_i, 1.0):
-                            N[n] = 0.5 * (1.0 - eta * eta) * (1.0 + xi * xi_i)
-                            dN_dxi[n] = 0.5 * (1.0 - eta * eta)
-                            dN_deta[n] = -eta * (1.0 + xi * xi_i)
-                        elif np.isclose(eta_i, 1.0):
-                            N[n] = 0.5 * (1.0 - xi * xi) * (1.0 + eta * eta_i)
-                            dN_dxi[n] = -xi * (1.0 + eta * eta_i)
-                            dN_deta[n] = 0.5 * (1.0 - xi * xi)
-                        else:
-                            N[n] = 0.5 * (1.0 - eta * eta) * (1.0 + xi * xi_i)
-                            dN_dxi[n] = -0.5 * (1.0 - eta * eta)
-                            dN_deta[n] = -eta * (1.0 + xi * xi_i)
-
-                J11 = np.dot(dN_dxi, face_nodes_xy[:, 0])
-                J12 = np.dot(dN_deta, face_nodes_xy[:, 0])
-                J21 = np.dot(dN_dxi, face_nodes_xy[:, 1])
-                J22 = np.dot(dN_deta, face_nodes_xy[:, 1])
-                detJ = J11 * J22 - J12 * J21
-                if abs(detJ) < 1e-12:
-                    continue
-                w = weights[0] * weights[1] * abs(detJ)
-                for i in range(num_nodes):
-                    for j in range(num_nodes):
-                        Ke[face_dofs[i], face_dofs[j]] += foundation_stiffness * N[i] * N[j] * w
-        return Ke
+        return Ke, F_total, D, Be_all
 
     def Hexa8_Element_Routine(self, Material, Coord, Loads, Settings):
         Ke = np.zeros((24, 24)); Fb = np.zeros(24); Fs = np.zeros(24); Fl = np.zeros(24)
@@ -1311,14 +838,6 @@ class OfflinePreparationStudio(QMainWindow):
                         Fb += (N_mat.T @ b_vec) * detJ * w
                         
                     gp_count += 1
-                    
-        if self.is_elastic_foundation_mode() and hasattr(self, 'foundation_stiffness') and self.foundation_stiffness > 0.0:
-            tol = 1e-8
-            z_vals = Coord[:, 2]
-            bottom_mask = np.isclose(z_vals, np.min(z_vals), atol=tol)
-            face_node_indices = np.where(bottom_mask)[0]
-            if len(face_node_indices) > 0:
-                Ke = self._add_foundation_stiffness_surface(Ke, Coord, self.foundation_stiffness, face_node_indices)
 
         F_total = Fb + Fs + Fl
         return Ke, Fb, Fs, Fl, F_total, D, Be_all
@@ -1330,95 +849,6 @@ class OfflinePreparationStudio(QMainWindow):
         dN_deta = 0.125 * eta_m * (1 + xi*xi_m) * (1 + zeta*zeta_m)
         dN_dzeta = 0.125 * zeta_m * (1 + xi*xi_m) * (1 + eta*eta_m)
         return N, dN_dxi, dN_deta, dN_dzeta
-
-    def Tet10_Element_Routine(self, Material, Coord, Loads, Settings):
-        E, nu = Material['E'], Material['nu']
-        lambda_val = E*nu/((1+nu)*(1-2*nu)); mu = E/(2*(1+nu))
-        C = np.zeros((6, 6)); C[0:3, 0:3] = lambda_val
-        for i in range(3): C[i, i] = lambda_val + 2*mu
-        C[3, 3] = C[4, 4] = C[5, 5] = mu
-        
-        nGauss_vol = 4 if Settings.get('Integration', '').lower() == 'full' else (1 if Settings.get('Integration', '').lower() == 'reduced' else 0)
-        Be_all = np.zeros((6 * nGauss_vol, 30))
-        if nGauss_vol == 0: raise ValueError("Integration order must be 1 or 4 for Tet10 elements.")
-        else:
-         g_pts, g_w = self.GetGaussTableTetrahedra(nGauss_vol) 
-        Ke = np.zeros((30, 30)); Fb = np.zeros(30); Vol_Scale = 1.0 / 6.0 
-        
-        for ig in range(nGauss_vol):
-            xi, eta, zeta = g_pts[ig, 0], g_pts[ig, 1], g_pts[ig, 2]
-            L4 = 1 - xi - eta - zeta; w = g_w[ig] * Vol_Scale
-            N, dN_nat = self.Tet10_ShapeFunctions(xi, eta, zeta, L4)
-            J = dN_nat.T @ Coord
-            detJ = abs(np.linalg.det(J)); dN_dx = dN_nat @ np.linalg.inv(J).T 
-            
-            B = np.zeros((6, 30))
-            for i in range(10):
-                c = i * 3; dx, dy, dz = dN_dx[i, 0], dN_dx[i, 1], dN_dx[i, 2]
-                B[0, c]   = dx; B[1, c+1] = dy; B[2, c+2] = dz
-                B[3, c:c+2] = [dy, dx]; B[4, c+1:c+3] = [dz, dy]; B[5, [c, c+2]] = [dz, dx]
-                
-            row_idx = ig * 6; Be_all[row_idx:row_idx+6, :] = B
-            dV = detJ * w; Ke += (B.T @ C @ B) * dV
-            
-            if 'BodyForceDir' in Loads and len(Loads['BodyForceDir']) > 0:
-                b_vec = np.array(Loads['BodyForceDir']) * Material['rho']
-                for i in range(10):
-                    idx = i * 3; Fb[idx:idx+3] += N[i] * b_vec * dV
-                    
-        Fs = np.zeros(30); Fl = np.zeros(30); F_total = Fb + Fs + Fl
-        return Ke, Fb, Fs, Fl, F_total, C, Be_all
-    
-    def Tet10_ShapeFunctions(self, xi, eta, zeta, L4):
-        N = np.array([
-            L4*(2*L4-1), xi*(2*xi-1), eta*(2*eta-1), zeta*(2*zeta-1), 
-            4*L4*xi, 4*xi*eta, 4*eta*L4, 4*L4*zeta, 4*xi*zeta, 4*eta*zeta 
-        ])
-        dN_nat = np.zeros((10, 3))
-        dN_nat[0, :] = -(4*L4-1); dN_nat[1, 0] = 4*xi-1; dN_nat[2, 1] = 4*eta-1; dN_nat[3, 2] = 4*zeta-1
-        dN_nat[4, :] = [4*(L4-xi), -4*xi, -4*xi]
-        dN_nat[5, :] = [4*eta, 4*xi, 0]
-        dN_nat[6, :] = [-4*eta, 4*(L4-eta), -4*eta]
-        dN_nat[7, :] = [-4*zeta, -4*zeta, 4*(L4-zeta)]
-        dN_nat[8, :] = [4*zeta, 0, 4*xi]
-        dN_nat[9, :] = [0, 4*zeta, 4*eta]
-        return N, dN_nat
-    
-    def Tet4_Element_Routine(self, Material, Coord, Loads, Settings):
-        E = Material['E']; nu = Material['nu']
-        lambda_val = E * nu / ((1 + nu) * (1 - 2 * nu)); mu = E / (2 * (1 + nu))
-        C = np.zeros((6, 6)); C[0:3, 0:3] = lambda_val
-        for i in range(3): C[i, i] = lambda_val + 2 * mu
-        C[3, 3] = C[4, 4] = C[5, 5] = mu
-        
-        n_order = 2 if Settings.get('Integration', '').lower() == 'full' else (1 if Settings.get('Integration', '').lower() == 'reduced' else 0)
-        if n_order==0: raise ValueError("Integration order must be 1 or 2 for Tet4 elements.")
-        else:
-            g_pts, g_w = self.GetGaussTableTetrahedra(n_order)
-        Ke = np.zeros((12, 12)); Fb = np.zeros(12); Be_all = np.zeros((6, 12))
-        
-        for ig in range(len(g_w)):
-            xi = g_pts[ig, 0]; eta = g_pts[ig, 1]; zeta = g_pts[ig, 2]; w = g_w[ig] * (1.0 / 6.0)
-            N = np.array([1 - xi - eta - zeta, xi, eta, zeta])
-            dN_nat = np.array([[-1, -1, -1], [1, 0, 0], [0, 1, 0], [0, 0, 1]])
-            J = dN_nat.T @ Coord; detJ = abs(np.linalg.det(J)); dN_dx = dN_nat @ np.linalg.inv(J).T 
-            
-            B = np.zeros((6, 12))
-            for i in range(4):
-                c = i * 3; dx, dy, dz = dN_dx[i, 0], dN_dx[i, 1], dN_dx[i, 2]
-                B[0, c]   = dx; B[1, c+1] = dy; B[2, c+2] = dz
-                B[3, c:c+2] = [dy, dx]; B[4, c+1:c+3] = [dz, dy]; B[5, [c, c+2]] = [dz, dx]
-                
-            Be_all[0:6, :] = B; Ke += (B.T @ C @ B) * detJ * w
-            
-            if 'BodyForceDir' in Loads and len(Loads['BodyForceDir']) > 0:
-                b_vec = np.array(Loads['BodyForceDir']) * Material['rho']
-                for n in range(4):
-                    idx = n * 3; Fb[idx:idx+3] += N[n] * b_vec * detJ * w
-                    
-        Fs = np.zeros(12); Fl = np.zeros(12); F_total = Fb + Fs + Fl
-        return Ke, Fb, Fs, Fl, F_total, C, Be_all
-
 
     def Hexa20_Element_Routine(self, Material, Coord, Loads, Settings):
         E = Material['E']; nu = Material['nu']
@@ -1497,14 +927,6 @@ class OfflinePreparationStudio(QMainWindow):
                     idx = n * 3; Fb[idx:idx+3] += N[n] * b_vec * detJ * w
                     
             gp_count += 1
-
-        if self.is_elastic_foundation_mode() and hasattr(self, 'foundation_stiffness') and self.foundation_stiffness > 0.0:
-            tol = 1e-8
-            z_vals = Coord[:, 2]
-            bottom_mask = np.isclose(z_vals, np.min(z_vals), atol=tol)
-            face_node_indices = np.where(bottom_mask)[0]
-            if len(face_node_indices) > 0:
-                Ke = self._add_foundation_stiffness_surface(Ke, Coord, self.foundation_stiffness, face_node_indices)
             
         Fs = np.zeros(60); Fl = np.zeros(60); F_total = Fb + Fs + Fl
         return Ke, Fb, Fs, Fl, F_total, D, Be_all
@@ -1545,15 +967,11 @@ class OfflinePreparationStudio(QMainWindow):
                 dN_dzeta[id_val] = 0.25 * (1 + xi*ri_m) * (1 + eta*si_m) * (-2*zeta)
         return N, dN_dxi, dN_deta, dN_dzeta
     
-    def is_elastic_foundation_mode(self):
-        mode = self.BeamTypeDropDown.currentText().lower() if hasattr(self, 'BeamTypeDropDown') else ''
-        return 'elastic' in mode or 'foundation' in mode
-
     def _compute_transverse_line_weights(self, node_ids):
         """Computes consistent nodal force weights along the transverse line (y-direction)
         based on element type:
-        - Hexa20 / Tet10 (quadratic): 1:4:1 Simpson quadrature rule (1, 4, 2, 4, ..., 4, 1)
-        - Hexa8 / Tet4 (linear): 1:1 trapezoidal rule (1, 2, 2, ..., 2, 1) on corner lines
+        - Hexa20 (quadratic): 1:4:1 Simpson quadrature rule (1, 4, 2, 4, ..., 4, 1)
+        - Hexa8 (linear): 1:1 trapezoidal rule (1, 2, 2, ..., 2, 1) on corner lines
         """
         num_n = len(node_ids)
         if num_n == 0:
@@ -1566,7 +984,7 @@ class OfflinePreparationStudio(QMainWindow):
         elem_type = getattr(self, 'element_type', 'Hexa8').lower()
 
         w_sorted = np.ones(num_n, dtype=float)
-        if elem_type in ('hexa20', 'tet10'):
+        if elem_type == 'hexa20':
             # Quadratic element column: corner line has 2*ny + 1 nodes (odd >= 3)
             if num_n >= 3 and (num_n % 2 == 1):
                 w_sorted[0] = 1.0
@@ -1579,7 +997,7 @@ class OfflinePreparationStudio(QMainWindow):
                 w_sorted[-1] = 1.0
                 if num_n > 2:
                     w_sorted[1:-1] = 2.0
-        elif elem_type in ('hexa8', 'tet4'):
+        elif elem_type == 'hexa8':
             # Linear element edge quadrature: 1:1 per element -> (1, 2, 2, ..., 2, 1)
             w_sorted[0] = 1.0
             w_sorted[-1] = 1.0
@@ -1595,9 +1013,9 @@ class OfflinePreparationStudio(QMainWindow):
         tol = 1e-8; max_z = np.max(Z); max_x = np.max(X)
         elem_type = getattr(self, 'element_type', 'Hexa8').lower()
 
-        # For Hexa20/Tet10, use primary element corner x-planes (nx+1 planes) so every
+        # For Hexa20, use primary element corner x-planes (nx+1 planes) so every
         # loaded line has full 2*ny+1 quadratic nodes with consistent 1:4:1 weighting
-        if elem_type in ('hexa20', 'tet10') and hasattr(self, 'mesh_params') and 'nx' in self.mesh_params:
+        if elem_type == 'hexa20' and hasattr(self, 'mesh_params') and 'nx' in self.mesh_params:
             nx = max(int(self.mesh_params['nx']), 1)
             unique_x = np.linspace(np.min(X), max_x, nx + 1)
         else:
@@ -1647,18 +1065,6 @@ class OfflinePreparationStudio(QMainWindow):
         if 'cantilever' in beam_type.lower():
             fixed_nodes = np.where(np.abs(X - x_min) < tol)[0]
             fixed_dofs = np.repeat(fixed_nodes, 3) * 3 + np.tile([0, 1, 2], len(fixed_nodes))
-        elif self.is_elastic_foundation_mode():
-            foundation_nodes = np.where(np.abs(Z - z_min) < tol)[0]
-            if len(foundation_nodes) > 0:
-                anchor_nodes = foundation_nodes[np.argsort(np.abs(X[foundation_nodes] - x_min) + np.abs(Y[foundation_nodes] - np.min(Y)))[:2]]
-                horizontal_dofs = []
-                for node_id in anchor_nodes:
-                    horizontal_dofs.extend([node_id * 3 + 0, node_id * 3 + 1])
-                if len(anchor_nodes) > 1:
-                    horizontal_dofs.extend([anchor_nodes[1] * 3 + 0])
-                fixed_dofs = np.array(np.unique(horizontal_dofs), dtype=int)
-            else:
-                fixed_dofs = np.array([], dtype=int)
         elif 'fixed' in beam_type.lower():
             fixed_nodes = np.where((np.abs(X - x_min) < tol) | (np.abs(X - x_max) < tol))[0]
             fixed_dofs = np.repeat(fixed_nodes, 3) * 3 + np.tile([0, 1, 2], len(fixed_nodes))
@@ -1694,12 +1100,10 @@ class OfflinePreparationStudio(QMainWindow):
         sphere_radius = max(diagonal * 0.003, 1e-4)
         arrow_scale = max(diagonal * 0.03, 1e-4)
             
-        if 'Hexa' in element_type: n_vis = 8; vtk_type = pv.CellType.HEXAHEDRON
-        else: n_vis = 4; vtk_type = pv.CellType.TETRA
+        n_vis, vtk_type = 8, pv.CellType.HEXAHEDRON
             
         vis_connectivity = element_connectivity[:, :n_vis]; grid = pv.UnstructuredGrid({vtk_type: vis_connectivity}, node_coords)
         targetAxes.add_mesh(grid, name='bc_base_mesh', show_edges=True, color="silver", edge_color="gray", opacity=0.4, line_width=1)
-        targetAxes.add_mesh(grid, show_edges=True, color="silver", edge_color="gray", opacity=0.4, line_width=1)
         
         fixed_dofs = np.array(bc_info.get('fixed_dofs_indices', []))
         if len(fixed_dofs) > 0:
@@ -1715,20 +1119,6 @@ class OfflinePreparationStudio(QMainWindow):
             targetAxes.add_mesh(spheres, name='bc_fixed_dofs', color="red", show_edges=True, edge_color="black") 
         else:
             try: targetAxes.remove_actor('bc_fixed_dofs')
-            except: pass
-
-        if self.is_elastic_foundation_mode() and hasattr(self, 'foundation_stiffness') and self.foundation_stiffness > 0.0:
-            z_vals = node_coords[:, 2]
-            bottom_nodes = np.where(np.isclose(z_vals, np.min(z_vals), atol=1e-8))[0]
-            if len(bottom_nodes) > 0:
-                foundation_coords = np.atleast_2d(node_coords[bottom_nodes])
-                foundation_points = pv.PolyData(foundation_coords)
-                targetAxes.add_mesh(foundation_points, name='bc_foundation_face', color='gold', point_size=8, render_points_as_spheres=True)
-            else:
-                try: targetAxes.remove_actor('bc_foundation_face')
-                except: pass
-        else:
-            try: targetAxes.remove_actor('bc_foundation_face')
             except: pass
             
         if len(applied_idx) > 0:
@@ -1788,13 +1178,6 @@ class OfflinePreparationStudio(QMainWindow):
         loc3 = np.column_stack((X.ravel(order='F'), Y.ravel(order='F'), Z.ravel(order='F')))
         w3 = (WX * WY * WZ).ravel(order='F')
         return loc3, w3
-
-    def GetGaussTableTetrahedra(self, n):
-        if n == 1: g_pts = np.array([[0.25, 0.25, 0.25]]); g_w = np.array([1.0])
-        else:
-            a = 0.58541020; b = 0.13819660
-            g_pts = np.array([[a, b, b], [b, a, b], [b, b, a], [b, b, b]]); g_w = np.array([0.25, 0.25, 0.25, 0.25])
-        return g_pts, g_w
 
     def SolveButtonPushed(self):
 
@@ -1857,12 +1240,6 @@ class OfflinePreparationStudio(QMainWindow):
         finally:
             self.unlock_ui()
 
-    def get_status_flag(self, error_val):
-        if error_val < 5: return '✓ PASS (Excellent Agreement)'
-        elif error_val < 15: return '⚠ CAUTION (Convergence Required)'
-        else: return '✗ FAIL (Check Mesh/Units)'    
-
-
     def PostProcess_Stress_3Dsparse(self, B_global, D, U_global, Coords, Connectivity, ElementType):
         Num_Nodes = Coords.shape[0]; Num_Elem = Connectivity.shape[0]
         total_B_rows = B_global.shape[0]; num_gp = total_B_rows // (6 * Num_Elem)
@@ -1909,22 +1286,7 @@ class OfflinePreparationStudio(QMainWindow):
         
         # 7. Apply the clean normalization scale factor
         Sigma_Final2 = Nodal_Stress_Sum / Node_Weights[:, np.newaxis]
-        return Sigma_Final2,sigma_gauss_all
-    
-    def extract_3D_results(self):
-        z_coords = self.node_coords[:, 2]; y_coords = self.node_coords[:, 1]
-        z_max_actual = np.max(z_coords); z_min_actual = np.min(z_coords)
-        z_mid_actual = (z_max_actual + z_min_actual) / 2.0; y_mid_actual = (np.max(y_coords) + np.min(y_coords)) / 2.0
-        tol = (z_max_actual - z_min_actual) * 0.01 
-    
-        top_idx = np.where((np.abs(z_coords - z_max_actual) < tol) & (np.abs(y_coords - y_mid_actual) < tol))[0]
-        mid_idx = np.where((np.abs(z_coords - z_mid_actual) < tol) & (np.abs(y_coords - y_mid_actual) < tol))[0]
-    
-        x_3d = self.node_coords[top_idx, 0]; u_3d_z = self.U_full[top_idx * 3 + 2] 
-        s_bending_3d = self.Sigma_Final2[top_idx, 0]; s_shear_3d = self.Sigma_Final2[mid_idx, 5] 
-        
-        s_idx = np.argsort(x_3d)
-        return x_3d[s_idx], u_3d_z[s_idx], s_bending_3d[s_idx], s_shear_3d[s_idx]
+        return Sigma_Final2, sigma_gauss_all
 
     def Get_Emat_3D_Full(self, Coords, ElementType, num_gp):
         nodes_per_elem = Coords.shape[0]
@@ -1997,19 +1359,6 @@ class OfflinePreparationStudio(QMainWindow):
                     N_G[k, :] = N_shape
                 return np.linalg.pinv(N_G)
                 
-        elif ElementType == 'Tet10':
-            a_t, b_t = 0.58541020, 0.13819660; g_pts = np.array([[a_t, b_t, b_t], [b_t, a_t, b_t], [b_t, b_t, a_t], [b_t, b_t, b_t]]); XYZ_G = np.zeros((4, 3))
-            for k in range(4):
-                xi, eta, zeta = g_pts[k,0], g_pts[k,1], g_pts[k,2]; L4 = 1 - xi - eta - zeta
-                N = np.array([
-                    L4*(2*L4-1), xi*(2*xi-1), eta*(2*eta-1), zeta*(2*zeta-1),
-                    4*L4*xi, 4*xi*eta, 4*eta*L4, 4*L4*zeta, 4*xi*zeta, 4*eta*zeta
-                ])
-                XYZ_G[k, :] = N.T @ Coords
-            M_nodes = np.column_stack((np.ones(10), Coords)); M_gauss = np.column_stack((np.ones(4), XYZ_G))
-            return M_nodes @ np.linalg.pinv(M_gauss)
-            
-        elif ElementType == 'Tet4': return np.ones((4, 1))
         else: return np.ones((nodes_per_elem, num_gp)) / num_gp
 
 
@@ -2138,10 +1487,7 @@ class OfflinePreparationStudio(QMainWindow):
             def_coords = self.node_coords + (U_nodes * scale_factor)
             title_str = f"{title_prefix}: {lbl} ({plot_on})\nMax Deflection: {Max_Disp_mm:.3f} mm (Scale: {scale_factor}x)"
 
-            if 'Hexa' in self.element_type:
-                n_vis = 8; vtk_type = pv.CellType.HEXAHEDRON
-            else:
-                n_vis = 4; vtk_type = pv.CellType.TETRA
+            n_vis, vtk_type = 8, pv.CellType.HEXAHEDRON
 
             cells_dict = {vtk_type: self.element_connectivity[:, :n_vis]}
             grid_undeformed = pv.UnstructuredGrid(cells_dict, self.node_coords)
@@ -2219,8 +1565,7 @@ class OfflinePreparationStudio(QMainWindow):
 
         Max_Disp_mm = np.max(np.abs(U_full)) * 1000.0; U_nodes = U_full.reshape(-1, 3); def_coords = self.node_coords + (U_nodes * scale_factor)
         
-        if 'Hexa' in self.element_type: n_vis = 8; vtk_type = pv.CellType.HEXAHEDRON
-        else: n_vis = 4; vtk_type = pv.CellType.TETRA
+        n_vis, vtk_type = 8, pv.CellType.HEXAHEDRON
             
         cells_dict = {vtk_type: self.element_connectivity[:, :n_vis]}
         grid_undeformed = pv.UnstructuredGrid(cells_dict, self.node_coords)
@@ -2255,9 +1600,6 @@ class OfflinePreparationStudio(QMainWindow):
             targetAxes.add_mesh(grid_undeformed, name='base_wireframe', style='wireframe', color='gray', opacity=0.4, line_width=1.0, reset_camera=False)
             targetAxes.add_mesh(grid_deformed, name='active_solid', scalars=plot_name, cmap=cmap_choice, clim=c_limits, show_edges=True, edge_color='black', line_width=0.1, scalar_bar_args=sargs, reset_camera=False)
             targetAxes.add_text(title_str, name='active_text', font_size=10, color='black')
-            targetAxes.add_mesh(grid_undeformed, style='wireframe', color='gray', opacity=0.4, line_width=1.0, reset_camera=False)
-            targetAxes.add_mesh(grid_deformed, scalars=plot_name, cmap=cmap_choice, clim=c_limits, show_edges=True, edge_color='black', line_width=0.1, scalar_bar_args=sargs, reset_camera=False)
-            targetAxes.add_text(title_str, font_size=10, color='black')
 
             if not hasattr(targetAxes, 'axes_widget_added'):
                 targetAxes.add_axes(); targetAxes.axes_widget_added = True
@@ -2352,11 +1694,10 @@ class OfflinePreparationStudio(QMainWindow):
 
             free_dofs = self.bc_info['free_dofs_indices']; num_free_dof = len(free_dofs)
             self.SnapshotMatrix = np.zeros((num_free_dof, num_snapshots))
-            self.F_train_matrix = np.zeros((num_free_dof, num_snapshots))
-            self.trained_x_columns = set()
             
             self.TrainningTimeTextArea.setText("*** Starting ROM Training ***\n"); print("Starting ROM Training...")
-            K_reduced_csr = self.K_reduced.tocsr()
+            K_reduced_csc = self.K_reduced.tocsc() if sp.issparse(self.K_reduced) else sp.csc_matrix(self.K_reduced)
+            solve_K_fast = spla.factorized(K_reduced_csc)
             num_total_dof = self.K_global.shape[0]
             num_nodes = self.node_coords.shape[0]
             
@@ -2368,20 +1709,17 @@ class OfflinePreparationStudio(QMainWindow):
             progress.show()
             
             for i in range(num_snapshots):
+                if progress.wasCanceled():
+                    break
                 base_load = float(self.LoadValueNEditField.text())
-                load_val = base_load
-                temp_loads = self.define_loads_at_pos(x_positions[i], load_val); F_temp = np.zeros(num_total_dof)
+                temp_loads = self.define_loads_at_pos(x_positions[i], base_load); F_temp = np.zeros(num_total_dof)
                 for j in range(len(temp_loads['point_nodes'])):
                     node_id = temp_loads['point_nodes'][j]; force_vec = temp_loads['point_load_values'][:, j]
                     dof_indices = node_id * 3 + np.array([0, 1, 2]); F_temp[dof_indices] += force_vec
                     
                 F_red_i = F_temp[free_dofs]
-                self.F_train_matrix[:, i] = F_red_i
-                if len(temp_loads['point_nodes']) > 0:
-                    for x_c in np.unique(np.round(self.node_coords[temp_loads['point_nodes'], 0], 9)):
-                        self.trained_x_columns.add(float(x_c))
                 start_time = time.perf_counter()
-                U_free_i = spla.spsolve(K_reduced_csr, F_red_i)
+                U_free_i = solve_K_fast(F_red_i)
                 elapsedTime = time.perf_counter() - start_time
                 
                 new_entry = f"Snap {i+1}: {elapsedTime:.4f}s at {x_positions[i] * 1000.0:.1f} mm\n"
@@ -2394,12 +1732,6 @@ class OfflinePreparationStudio(QMainWindow):
             
             print("Performing Singular Value Decomposition (SVD)...")
             U_svd, S_disp, Vt = np.linalg.svd(self.SnapshotMatrix, full_matrices=False)
-            # Compute orthonormal basis Q_F and numerical rank of F_train_matrix for fast out-of-span verification
-            U_F, S_F, _ = np.linalg.svd(self.F_train_matrix, full_matrices=False)
-            tol_F = max(self.F_train_matrix.shape) * np.finfo(float).eps * (S_F[0] if len(S_F) > 0 else 1.0)
-            self.rank_F_train = int(np.sum(S_F > max(tol_F, 1e-10 * (S_F[0] if len(S_F) > 0 else 1.0))))
-            self.Q_F_train = U_F[:, :self.rank_F_train]
-            del self.F_train_matrix, U_F, S_F
             self.Phi_full = U_svd
             self.S_disp = S_disp
             energy_disp = S_disp**2 
@@ -2416,16 +1748,19 @@ class OfflinePreparationStudio(QMainWindow):
             ax1 = fig.add_subplot(111); ax2 = ax1.twinx() 
             mode_numbers = np.arange(1, num_snapshots + 1)
             
-            ax1.semilogy(mode_numbers, energy_variance, '-ro', linewidth=2, markerfacecolor='r', label='Residual Energy Variance (%)')
+            b_cum = ax2.bar(mode_numbers, cum_energy_disp, width=0.62, color='#5dade2', alpha=0.55, edgecolor='#1f618d', linewidth=0.6, label='Cum. Energy (%)')
+            l1 = ax1.semilogy(mode_numbers, energy_variance, '-ro', linewidth=2, markerfacecolor='r', zorder=5, label='Residual Energy Variance (%)')
+            ax1.set_zorder(ax2.get_zorder() + 1)
+            ax1.patch.set_visible(False)
             ax1.set_xlabel('Mode Number')
             ax1.set_ylabel('Residual Energy Variance (%)', color='r')
             ax1.tick_params(axis='y', colors='r')
             ax1.grid(True, which='both', linestyle='--', alpha=0.5)
 
-            ax2.semilogy(mode_numbers, cum_energy_disp, '-bo', linewidth=2, markerfacecolor='b', label='Cumulative Energy (%)')
-            ax2.set_ylabel('Cumulative Energy (%)', color='b')
-            ax2.tick_params(axis='y', colors='b')
-            ax2.grid(True, which='both', linestyle=':', alpha=0.3)
+            ax2.set_ylabel('Cum. Energy (%)', color='#1f618d')
+            ax2.tick_params(axis='y', colors='#1f618d')
+            ax2.set_ylim(99.5, 100.05)
+            ax1.legend([l1[0], b_cum], ['Residual Var. (%)', 'Cum. Energy (%)'], loc='lower left', fontsize=8)
             ax1.set_title('ROM Analysis: Residual Energy Variance & Cumulative Energy')
             if hasattr(fig, 'canvas'): fig.canvas.draw_idle()
                                         
@@ -2692,434 +2027,6 @@ class OfflinePreparationStudio(QMainWindow):
             Sigma_fem_nodal = None
             Sigma_rom_nodal = None
             gc.collect()
-
-    def SaveButtonPushed(self):
-        self.lock_ui()
-        try:
-            if not hasattr(self, 'Phi') or self.Phi is None or not hasattr(self, 'K_rom') or self.K_rom is None:
-                QMessageBox.critical(None, "Save Error", "No ROM data found! Please train the ROM first.")
-                self.unlock_ui()
-                return
-            
-            default_name = f"Cantilever_ROM_{datetime.now().strftime('%H%M%S')}"
-            instruction_text = (
-                "CRITICAL FOR LIVE TWIN:\n"
-                "The name MUST contain one of these keywords based on your current setup:\n"
-                "- 'Simply' (for Simply Supported)\n"
-                "- 'Cant' (for Cantilever)\n"
-                "- 'Fix' (for Fixed-Fixed)\n\n"
-                "Enter a label for this ROM state:"
-            )
-            rom_label, ok = QInputDialog.getText(None, "Save ROM Data for Digital Twin", instruction_text, text=default_name)
-            if not ok or not rom_label: 
-                self.unlock_ui()
-                return
-                
-            # --- UPDATE THIS DICTIONARY ---
-            New_ROM = {
-                'Label': rom_label, 
-                'Phi': self.Phi, 
-                'Phi_nodal_stress': getattr(self, 'Phi_nodal_stress', None),
-                'K_rom': self.K_rom, 
-                'bc_info': self.bc_info, 
-                'NumNodes': self.node_coords.shape[0], 
-                'ElementType': self.element_type,
-                'Nodes': self.node_coords,
-                'Connectivity': self.element_connectivity # <--- CRITICAL NEW ADDITION
-            }
-
-            # --- THE FIX: Disable the scary "Overwrite/Replace" warning ---
-            options = QFileDialog.Option.DontConfirmOverwrite
-            save_filename, _ = QFileDialog.getSaveFileName(
-                self, 
-                "Select ROM Bank to Update (or create new)", 
-                "DigitalTwin_ROM_Bank.pkl", 
-                "Pickle Files (*.pkl);;All Files (*)",
-                options=options
-            )
-            
-            if not save_filename:
-                self.unlock_ui()
-                return # User canceled
-                
-            # Safely Load existing, Append the new ROM, and Save
-            if os.path.exists(save_filename):
-                try:
-                    with open(save_filename, 'rb') as f: 
-                        ROM_Bank = pickle.load(f)
-                    ROM_Bank.append(New_ROM)
-                except Exception as e:
-                    QMessageBox.critical(None, "File Error", f"Could not read existing Bank. Is it corrupted?\n{e}")
-                    self.unlock_ui()
-                    return
-            else: 
-                ROM_Bank = [New_ROM]
-            
-            # Write with error handling
-            try:
-                with open(save_filename, 'wb') as f: 
-                    pickle.dump(ROM_Bank, f)
-            except Exception as e:
-                QMessageBox.critical(None, "Write Error", f"Failed to save ROM bank. Disk full or permission issue?\n{e}")
-                self.unlock_ui()
-                return
-                
-            if hasattr(self, 'DT_Bank'): self.DT_Bank = ROM_Bank
-            msg = f"ROM '{rom_label}' successfully added to:\n{save_filename}\n\nTotal Models in Bank: {len(ROM_Bank)}"
-            QMessageBox.information(None, "Save Successful", msg)
-            
-            # MEMORY CLEANUP: Force garbage collection after large pickle operations
-            ROM_Bank = None
-            New_ROM = None
-            gc.collect()
-            
-        except Exception as e:
-            QMessageBox.critical(None, "Critical Error", f"Unexpected error during save:\n{str(e)}\n\n{traceback.format_exc()}")
-            gc.collect()
-        finally:
-            self.unlock_ui()
-
-
-    def ClearBankButtonPushed(self):
-        # --- THE FIX: Let the user browse for the exact bank they want to clear ---
-        file_name, _ = QFileDialog.getOpenFileName(self, "Select ROM Bank to Clear", "", "Pickle Files (*.pkl)")
-        
-        if not file_name: 
-            return # User canceled
-            
-        reply = QMessageBox.question(self, 'Clear ROM Bank', f"Are you sure you want to permanently delete all ROMs inside:\n{file_name}?", QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No)
-                                     
-        if reply == QMessageBox.StandardButton.Yes:
-            if os.path.exists(file_name):
-                os.remove(file_name)
-                # Clear active RAM if it's the same bank
-                if hasattr(self, 'DT_Bank'): self.DT_Bank = []
-                QMessageBox.information(self, "Success", "ROM Bank has been deleted from disk.") 
-
-    # =========================================================================
-    # TAB 7: OUT-OF-SPAN GENERALIZATION & LINEAR INDEPENDENCE STUDY
-    # =========================================================================
-    def _generate_candidate_test_positions(self, num_test, mode_str, P_val):
-        """Generates N test load positions along the span.
-        If 'Strictly Out-of-Span' is selected, selects positions whose load vector f_test
-        satisfies rank([F_train, f_test]) = rank(F_train) + 1 (projection residual > 1e-6).
-        """
-        Lx = self.geometry['Lx']
-        free_dofs = self.bc_info['free_dofs_indices']
-        num_total_dof = self.bc_info['total_dofs']
-        Q_F = getattr(self, 'Q_F_train', None)
-        x_train = getattr(self, 'x_train_positions', np.array([]))
-
-        if "strictly out-of-span" not in mode_str.lower() or Q_F is None:
-            return np.linspace(0.015 * Lx, 0.985 * Lx, num_test)
-
-        # Build a dense pool of candidate positions across the interior of all mesh intervals
-        nx = max(int(self.mesh_params.get('nx', 50)), 1)
-        x_grid = np.linspace(0.0, Lx, nx + 1)
-        candidates = []
-        for frac in (0.37, 0.63, 0.23, 0.77, 0.51):
-            pts = x_grid[:-1] + frac * (x_grid[1:] - x_grid[:-1])
-            candidates.extend(pts.tolist())
-        candidates = np.array(sorted(np.unique(np.round(candidates, 9))))
-        candidates = candidates[(candidates >= 0.005 * Lx) & (candidates <= 0.995 * Lx)]
-
-        valid_out_of_span = []
-        for x_cand in candidates:
-            if len(x_train) > 0 and np.min(np.abs(x_train - x_cand)) < 1e-6:
-                continue
-            t_loads = self.define_loads_at_pos(x_cand, P_val)
-            F_t = np.zeros(num_total_dof)
-            for j in range(len(t_loads['point_nodes'])):
-                n_id = t_loads['point_nodes'][j]
-                F_t[n_id * 3 : n_id * 3 + 3] += t_loads['point_load_values'][:, j]
-            f_red = F_t[free_dofs]
-            f_norm = np.linalg.norm(f_red)
-            if f_norm < 1e-12:
-                continue
-            proj = Q_F @ (Q_F.T @ f_red)
-            rel_res = np.linalg.norm(f_red - proj) / f_norm
-            if rel_res > 1e-5:
-                valid_out_of_span.append(x_cand)
-
-        valid_out_of_span = np.array(valid_out_of_span)
-        if len(valid_out_of_span) >= num_test:
-            idx = np.round(np.linspace(0, len(valid_out_of_span) - 1, num_test)).astype(int)
-            return np.sort(valid_out_of_span[idx])
-        elif len(valid_out_of_span) > 0:
-            extra_needed = num_test - len(valid_out_of_span)
-            extra_pts = np.linspace(0.012 * Lx, 0.988 * Lx, extra_needed + len(valid_out_of_span) * 2)
-            for ep in extra_pts:
-                if len(valid_out_of_span) >= num_test:
-                    break
-                if np.min(np.abs(valid_out_of_span - ep)) > 1e-5:
-                    valid_out_of_span = np.append(valid_out_of_span, ep)
-            return np.sort(valid_out_of_span[:num_test])
-        else:
-            return np.linspace(0.015 * Lx, 0.985 * Lx, num_test)
-
-    def RunGeneralizationStudyButtonPushed(self):
-        """Executes N unseen test load cases, verifies linear independence rank([F_train, f_test]) = rank(F_train) + 1,
-        and computes Displacement Error, Stress Frobenius Error, Full-Domain NMAE, and Singular-Zone-Excluded NMAE."""
-        self.lock_ui()
-        progress = None
-        try:
-            if not all(hasattr(self, attr) and getattr(self, attr) is not None for attr in ['Phi', 'K_rom']):
-                QMessageBox.warning(self, "Missing ROM", "Please train the ROM in Step 5 first.")
-                return
-            if not hasattr(self, 'K_reduced') or self.K_reduced is None:
-                QMessageBox.warning(self, "Missing FEM System", "Please apply Loads & BC in Step 2 first.")
-                return
-
-            num_test = max(int(self.NumUnseenLoadsEditField.text()), 1)
-            P_val = float(self.GenLoadValueEditField.text())
-            stress_type_plot = self.GenStressTypeDropDown.currentText()
-            mode_str = self.GenSamplingModeDropDown.currentText()
-
-            stress_col_map = {'Sigma_xx': 0, 'Sigma_yy': 1, 'Sigma_zz': 2, 'Tau_xy': 3, 'Tau_yz': 4, 'Tau_zx': 5}
-            col_i = stress_col_map.get(stress_type_plot, 0)
-
-            Lx = self.geometry['Lx']
-            nx = max(int(self.mesh_params.get('nx', 50)), 1)
-            nz = max(int(self.mesh_params.get('nz', 5)), 1)
-            h_x = Lx / float(nx)
-            h_z = self.geometry['Lz'] / float(nz)
-            X_nodes = self.node_coords[:, 0]
-            Z_nodes = self.node_coords[:, 2]
-            z_load = np.max(Z_nodes)
-            x_min_dom, x_max_dom = np.min(X_nodes), np.max(X_nodes)
-
-            free_dofs = self.bc_info['free_dofs_indices']
-            num_total_dof = self.bc_info['total_dofs']
-            Q_F = getattr(self, 'Q_F_train', None)
-            rank_F = getattr(self, 'rank_F_train', self.Phi.shape[1])
-            x_train = getattr(self, 'x_train_positions', np.array([]))
-
-            x_test_array = self._generate_candidate_test_positions(num_test, mode_str, P_val)
-            num_test = len(x_test_array)
-
-            progress = QProgressDialog(f"Factorizing Stiffness Matrix & Evaluating {num_test} Unseen Load Cases...", "Cancel", 0, num_test, self)
-            progress.setWindowTitle("Out-of-Span Generalization Study")
-            progress.setWindowModality(Qt.WindowModality.WindowModal)
-            progress.show()
-            QApplication.processEvents()
-
-            # Pre-factorize K_reduced once for fast multi-load solve
-            K_reduced_csc = self.K_reduced.tocsc() if sp.issparse(self.K_reduced) else sp.csc_matrix(self.K_reduced)
-            solve_fem_fast = spla.factorized(K_reduced_csc)
-
-            self.gen_results_records = []
-            self.GenTable.setRowCount(num_test)
-
-            out_of_span_count = 0
-            for idx, x_pos in enumerate(x_test_array):
-                if progress.wasCanceled():
-                    break
-
-                temp_loads = self.define_loads_at_pos(x_pos, P_val)
-                F_temp = np.zeros(num_total_dof)
-                for j in range(len(temp_loads['point_nodes'])):
-                    node_id = temp_loads['point_nodes'][j]
-                    F_temp[node_id * 3 : node_id * 3 + 3] += temp_loads['point_load_values'][:, j]
-                F_red = F_temp[free_dofs]
-
-                # Linear independence / Span test: rank([F_train, f_test])
-                f_norm = np.linalg.norm(F_red)
-                if Q_F is not None and f_norm > 1e-12:
-                    proj = Q_F @ (Q_F.T @ F_red)
-                    span_residual = np.linalg.norm(F_red - proj) / f_norm
-                    is_out_of_span = span_residual > 1e-5
-                else:
-                    span_residual = 1.0
-                    is_out_of_span = True
-
-                if is_out_of_span:
-                    out_of_span_count += 1
-                    rank_status_str = f"rank = {rank_F + 1} (Out-of-Span)"
-                else:
-                    rank_status_str = f"rank = {rank_F} (In-Span)"
-
-                # FEM Reference Solve
-                U_free_fem = solve_fem_fast(F_red)
-                U_full_fem = np.zeros(num_total_dof)
-                U_full_fem[free_dofs] = U_free_fem
-                Sigma_fem_nodal, _ = self.PostProcess_Stress_3Dsparse(
-                    self.B_global, self.D_mat, U_full_fem, self.node_coords, self.element_connectivity, self.element_type
-                )
-
-                # ROM Projected Solve
-                F_rom = self.Phi.T @ F_red
-                alpha = np.linalg.solve(self.K_rom, F_rom)
-                U_free_rom = self.Phi @ alpha
-
-                if hasattr(self, 'Phi_nodal_stress') and self.Phi_nodal_stress is not None:
-                    Sigma_rom_nodal = (self.Phi_nodal_stress @ alpha).reshape((-1, 6))
-                else:
-                    U_full_rom = np.zeros(num_total_dof)
-                    U_full_rom[free_dofs] = U_free_rom
-                    Sigma_rom_nodal, _ = self.PostProcess_Stress_3Dsparse(
-                        self.B_global, self.D_mat, U_full_rom, self.node_coords, self.element_connectivity, self.element_type
-                    )
-
-                # Error Metrics
-                rel_err_U = (np.linalg.norm(U_free_fem - U_free_rom) / max(np.linalg.norm(U_free_fem), 1e-12)) * 100.0
-                rel_err_Sigma = (np.linalg.norm(Sigma_fem_nodal - Sigma_rom_nodal) / max(np.linalg.norm(Sigma_fem_nodal), 1e-12)) * 100.0
-
-                abs_err_comp = np.abs(Sigma_fem_nodal[:, col_i] - Sigma_rom_nodal[:, col_i])
-                fem_peak_comp = max(np.max(np.abs(Sigma_fem_nodal[:, col_i])), 1e-12)
-                nmae_full_comp = (np.max(abs_err_comp) / fem_peak_comp) * 100.0
-
-                # Singular Zone Excluded Mask (R > 2h)
-                loaded_node_ids = temp_loads.get('point_nodes', np.array([], dtype=int))
-                if len(loaded_node_ids) > 0:
-                    loaded_X = np.unique(X_nodes[loaded_node_ids])
-                    min_dx = np.min(np.abs(X_nodes[:, None] - loaded_X[None, :]), axis=1)
-                    dist_to_support = min(np.min(loaded_X - x_min_dom), np.min(x_max_dom - loaded_X))
-                else:
-                    min_dx = np.abs(X_nodes - x_pos)
-                    dist_to_support = min(abs(x_pos - x_min_dom), abs(x_max_dom - x_pos))
-
-                r_excl_x = min(2.0 * h_x, max(0.45 * dist_to_support, 0.5 * h_x)) if dist_to_support > 1e-9 else 0.5 * h_x
-                r_excl_z = min(2.0 * h_z, 0.6 * self.geometry['Lz'])
-                norm_dist_sq = (min_dx / max(r_excl_x, 1e-12))**2 + ((Z_nodes - z_load) / max(r_excl_z, 1e-12))**2
-                non_singular_mask = norm_dist_sq > 1.0
-                if not np.any(non_singular_mask):
-                    non_singular_mask = np.ones(len(X_nodes), dtype=bool)
-
-                nmae_excl_comp = (np.max(abs_err_comp[non_singular_mask]) / fem_peak_comp) * 100.0
-
-                rec = {
-                    'case': idx + 1,
-                    'x_mm': x_pos * 1000.0,
-                    'x_norm': x_pos / Lx,
-                    'rank_status': rank_status_str,
-                    'is_out_of_span': is_out_of_span,
-                    'span_residual': span_residual,
-                    'disp_err': rel_err_U,
-                    'frob_err': rel_err_Sigma,
-                    'nmae_full': nmae_full_comp,
-                    'nmae_excl': nmae_excl_comp
-                }
-                self.gen_results_records.append(rec)
-
-                row_vals = [
-                    str(rec['case']),
-                    f"{rec['x_mm']:.2f}",
-                    f"{rec['x_norm']:.4f}",
-                    rec['rank_status'],
-                    f"{rec['disp_err']:.4f}",
-                    f"{rec['frob_err']:.4f}",
-                    f"{rec['nmae_full']:.4f}",
-                    f"{rec['nmae_excl']:.4f}"
-                ]
-                for c_idx, val_str in enumerate(row_vals):
-                    item = QTableWidgetItem(val_str)
-                    item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-                    self.GenTable.setItem(idx, c_idx, item)
-
-                progress.setValue(idx + 1)
-                QApplication.processEvents()
-
-            if len(self.gen_results_records) == 0:
-                return
-
-            # Compute Statistical Summary
-            disp_arr = np.array([r['disp_err'] for r in self.gen_results_records])
-            frob_arr = np.array([r['frob_err'] for r in self.gen_results_records])
-            full_arr = np.array([r['nmae_full'] for r in self.gen_results_records])
-            excl_arr = np.array([r['nmae_excl'] for r in self.gen_results_records])
-            x_norm_arr = np.array([r['x_norm'] for r in self.gen_results_records])
-
-            x_train_mm_str = ", ".join([f"{x*1000.0:.2f}" for x in x_train]) if len(x_train) > 0 else "N/A"
-            x_train_norm_str = ", ".join([f"{x/Lx:.4f}" for x in x_train]) if len(x_train) > 0 else "N/A"
-            snap_method_name = getattr(self, 'snapshot_method_used', 'N/A')
-
-            summary_report = (
-                f"=== OFFLINE TRAINING LOAD POSITIONS ({len(x_train)} Snapshots, Method: {snap_method_name}) ===\n"
-                f"x_train (mm) : [{x_train_mm_str}]\n"
-                f"x_train / L  : [{x_train_norm_str}]\n"
-                f"Training Load Matrix Rank: rank(F_train) = {rank_F} | Retained POD Modes: r = {self.Phi.shape[1]}\n\n"
-                f"=== LINEAR INDEPENDENCE VERIFICATION ({len(self.gen_results_records)} Test Cases) ===\n"
-                f"Out-of-Span Cases [rank([F_train, f_test]) = {rank_F + 1}]: {out_of_span_count} / {len(self.gen_results_records)} ({100.0*out_of_span_count/len(self.gen_results_records):.1f}%)\n\n"
-                f"=== STATISTICAL SUMMARY ACROSS {len(self.gen_results_records)} UNSEEN TEST LOADS ({stress_type_plot}) ===\n"
-                f"Metric                         |   Mean ± Std Dev      |   Median   |    Max\n"
-                f"---------------------------------------------------------------------------------\n"
-                f"Displacement Error e_u (%)     | {np.mean(disp_arr):8.4f}% ± {np.std(disp_arr):7.4f}% | {np.median(disp_arr):8.4f}% | {np.max(disp_arr):8.4f}%\n"
-                f"Stress Frobenius Error e_σ (%) | {np.mean(frob_arr):8.4f}% ± {np.std(frob_arr):7.4f}% | {np.median(frob_arr):8.4f}% | {np.max(frob_arr):8.4f}%\n"
-                f"Full-Domain Stress NMAE (%)    | {np.mean(full_arr):8.4f}% ± {np.std(full_arr):7.4f}% | {np.median(full_arr):8.4f}% | {np.max(full_arr):8.4f}%\n"
-                f"Singular Excluded NMAE R>2h (%)| {np.mean(excl_arr):8.4f}% ± {np.std(excl_arr):7.4f}% | {np.median(excl_arr):8.4f}% | {np.max(excl_arr):8.4f}%\n"
-            )
-            self.GenSummaryTextArea.setText(summary_report)
-
-            # Plot 1 (Spatial Profile) & Plot 2 (Statistical Histogram Summary)
-            self.fig_gen.clf()
-            ax_top = self.fig_gen.add_subplot(211)
-            ax_bot = self.fig_gen.add_subplot(212)
-
-            ax_top.semilogy(x_norm_arr, np.maximum(full_arr, 1e-15), '-o', color='#e74c3c', markersize=4, linewidth=1.4, label=f'Full-Domain NMAE ({stress_type_plot})')
-            ax_top.semilogy(x_norm_arr, np.maximum(excl_arr, 1e-15), '-s', color='#27ae60', markersize=4, linewidth=1.4, label=f'Singular Excluded NMAE R>2h')
-            ax_top.semilogy(x_norm_arr, np.maximum(disp_arr, 1e-15), '--^', color='#2980b9', markersize=3.5, linewidth=1.2, label='Displacement Rel. Error')
-
-            if len(x_train) > 0:
-                for idx_t, xt in enumerate(x_train / Lx):
-                    lbl_t = 'Training Positions (x_train)' if idx_t == 0 else None
-                    ax_top.axvline(xt, color='gray', linestyle=':', alpha=0.6, linewidth=1.0, label=lbl_t)
-
-            ax_top.set_xlabel('Normalized Load Position (x / L)')
-            ax_top.set_ylabel('Error (%) [Log Scale]')
-            ax_top.set_title(f'Out-of-Span Predictive Generalization Across {len(self.gen_results_records)} Unseen Load Positions')
-            ax_top.grid(True, which='both', linestyle='--', alpha=0.4)
-            ax_top.legend(loc='best', fontsize=8)
-
-            bins = min(15, max(5, len(self.gen_results_records) // 3))
-            ax_bot.hist(full_arr, bins=bins, alpha=0.55, color='#e74c3c', edgecolor='black', label=f'Full NMAE (Mean: {np.mean(full_arr):.3f}%)')
-            ax_bot.hist(excl_arr, bins=bins, alpha=0.65, color='#27ae60', edgecolor='black', label=f'Excl. NMAE R>2h (Mean: {np.mean(excl_arr):.3f}%)')
-            ax_bot.set_xlabel(f'Stress NMAE ({stress_type_plot}) [%]')
-            ax_bot.set_ylabel('Number of Test Load Cases')
-            ax_bot.set_title('Statistical Error Distribution Across Unseen Out-of-Span Test Cases')
-            ax_bot.grid(True, linestyle='--', alpha=0.4)
-            ax_bot.legend(loc='best', fontsize=8)
-
-            self.fig_gen.tight_layout()
-            self.canvas_gen.draw_idle()
-
-        except Exception as e:
-            QMessageBox.critical(self, "Generalization Study Error", f"Error during study:\n{str(e)}\n\n{traceback.format_exc()}")
-        finally:
-            if progress:
-                progress.close()
-            self.unlock_ui()
-            gc.collect()
-
-    def ExportGeneralizationCSVButtonPushed(self):
-        """Exports the Tab 7 training positions, linear independence proof, and 50-case table to CSV."""
-        if not hasattr(self, 'gen_results_records') or len(self.gen_results_records) == 0:
-            QMessageBox.warning(self, "No Results", "Please run the Out-of-Span Generalization Test first.")
-            return
-
-        file_path, _ = QFileDialog.getSaveFileName(
-            self, "Export Generalization Table to CSV", "OutOfSpan_Generalization_50Cases.csv", "CSV Files (*.csv)"
-        )
-        if not file_path:
-            return
-
-        try:
-            Lx = self.geometry['Lx']
-            x_train = getattr(self, 'x_train_positions', np.array([]))
-            with open(file_path, 'w', encoding='utf-8') as f:
-                f.write("# Offline Training Positions (mm)," + ",".join([f"{x*1000.0:.4f}" for x in x_train]) + "\n")
-                f.write("# Offline Training Positions (x/L)," + ",".join([f"{x/Lx:.6f}" for x in x_train]) + "\n")
-                f.write("Case,x_test_mm,x_over_L,Matrix_Rank_Status,Span_Residual,Disp_Rel_Err_pct,Stress_Frobenius_Err_pct,Full_Domain_NMAE_pct,Singular_Excluded_NMAE_R_gt_2h_pct\n")
-                for r in self.gen_results_records:
-                    f.write(
-                        f"{r['case']},{r['x_mm']:.4f},{r['x_norm']:.6f},\"{r['rank_status']}\","
-                        f"{r['span_residual']:.6e},{r['disp_err']:.6f},{r['frob_err']:.6f},"
-                        f"{r['nmae_full']:.6f},{r['nmae_excl']:.6f}\n"
-                    )
-            QMessageBox.information(self, "Export Successful", f"Generalization table exported to:\n{file_path}")
-        except Exception as e:
-            QMessageBox.critical(self, "Export Error", f"Failed to write CSV:\n{str(e)}")
-
-
 
 
 # =========================================================================

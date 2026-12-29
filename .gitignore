@@ -12,8 +12,14 @@ __pycache__/
 venv/
 env/
 
-# Binary ROM data (too large for git)
+# Generated benchmark figures, Excel outputs, and binary ROM caches
+manuscript_figures/
 *.pkl
+*.tmp
+
+# Word manuscripts / Office temp locks
+*.docx
+~$*
 
 # IDE
 .vscode/

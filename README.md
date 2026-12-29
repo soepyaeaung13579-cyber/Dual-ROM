@@ -1,72 +1,72 @@
-# Dual-Field Reduced-Order Modeling for Load-Agnostic Static Simulation and Boundary Stress Reconstruction
+# Dual-Basis Reduced-Order Modeling with Strain-Energy-Norm Greedy and Boundary-Clustered Snapshot Curation
 
-This repository contains the source code, interactive 3D simulation studio, and numerical validation suite accompanying the manuscript **"Dual-Field Reduced-Order Modeling for Load-Agnostic Static Simulation and Boundary Stress Reconstruction"** (*Advanced Modeling and Simulation in Engineering Sciences*).
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-green.svg)](https://www.python.org/)
 
-The repository includes two interactive Python applications:
+Open-source 3D Finite Element Method (FEM) and **Dual-Basis Reduced-Order Modeling (Dual-ROM)** simulation suite accompanying the manuscript:
 
-1. **Dual-ROM Framework (Method II & Method III)**:
-   - File: `Dual_ROM_Method_II_III.py`
-   - Pre-computes a dual nodal stress basis ($\mathbf{\Psi} = \mathcal{L}(\mathbf{\Phi})$) offline via Gauss-point stress extrapolation with inverse-distance nodal averaging, reducing online 3D Cauchy stress reconstruction to a single matrix-vector multiplication.
-   - Implements both **Uniform Snapshot Sampling (USS, Method II)** and **Boundary-Clustered Snapshot Sampling (BCSS, Method III)** to resolve localized boundary-layer stress gradients near structural supports.
+> **"Dual-Basis Reduced-Order Modeling with Strain-Energy-Norm Greedy and Boundary-Clustered Snapshot Curation for Load-Agnostic 3D Structural Stress Reconstruction"**
 
-2. **Traditional Displacement ROM (Method I)**:
-   - File: `Traditional_Displacement_ROM_Method_I.py`
-   - Conventional baseline POD-ROM approach that projects only the displacement field and reconstructs stresses online via the full element-level strain-displacement operator and Gauss-point extrapolation.
-
-Both applications are built with **PyQt6** for the ANSYS-Workbench-style workflow GUI and **PyVista/VTK** for real-time 3D rendering of finite element meshes, boundary conditions, consistent nodal loads, and full 3D stress/error contours.
+The repository provides two interactive 3D PyQt6/PyVista validation studios plus an automated headless benchmark generator that reproduces all manuscript and supplementary figures and Excel datasets.
 
 ---
 
-## What's New (v1.1.0 — Manuscript Revision Update)
+## Core Applications & Benchmark Suite
 
-- **Consistent Shape-Function Quadrature Load Distribution (`_compute_transverse_line_weights` & `define_loads_at_pos`)**:
-  - Automatically detects element order and distributes transverse line loads across the top surface using consistent finite element edge quadrature:
-    - **Quadratic Elements (`Hexa20`, `Tet10`)**: Consistent `1:4:1` Simpson quadrature weighting ($[1, 4, 2, 4, \dots, 4, 1]$) on primary element planes.
-    - **Linear Elements (`Hexa8`, `Tet4`)**: Consistent `1:1` trapezoidal quadrature weighting ($[1, 2, \dots, 2, 1]$).
-- **Singular-Zone-Excluded Stress NMAE ($\text{NMAE}_{\sigma, R > 2h}$)**:
-  - Evaluates stress reconstruction accuracy both across the **Full 3D Domain** and with the **2-element-layer contact singularity neighborhood ($R \le 2h$) excluded** around the applied line load while preserving fixed/pinned support boundaries, confirming mesh-independent stress recovery outside localized load singularities.
-- **Step 7 — Out-of-Span Predictive Generalization & Linear Independence Suite**:
-  - Records offline training snapshot coordinates ($\mathbf{x}_{\text{train}}$) and computes the orthonormal basis and numerical rank of the training load matrix $\mathbf{F}_{\text{train}}$.
-  - Automatically generates and evaluates $N = 50$ strictly out-of-span unseen test load positions satisfying $\text{rank}([\mathbf{F}_{\text{train}}, \mathbf{f}_{\text{test}}]) = \text{rank}(\mathbf{F}_{\text{train}}) + 1$ ($\mathbf{f}_{\text{test}} \notin \text{span}(\mathbf{F}_{\text{train}})$).
-  - Pre-factorizes the reduced stiffness matrix for rapid batch evaluation, plotting spatial error profiles and statistical distributions, with one-click CSV export for manuscript tables.
-- **Interactive Mode Reconstruction**:
-  - Added user-selectable POD mode count (`Disp Modes`) and fast `⚡ Reconstruct ROM` button to perform parametric sensitivity studies on SVD energy thresholds ($\eta$) without re-solving full-order snapshots.
+1. **Dual-Basis ROM Studio (Methods II, III, and IV)** — `Dual_Bais_ROM.py`
+   - Precomputes the continuous nodal stress basis ($\mathbf{\Phi}_\sigma = \mathcal{L}_\sigma(\mathbf{\Phi})$) offline from a single sparse LU factorization, compressing online 3D Cauchy stress reconstruction to a single BLAS matrix–vector product ($\boldsymbol{\sigma} = \mathbf{\Phi}_\sigma \boldsymbol{\alpha}$).
+   - Supports three offline snapshot curation strategies:
+     - **Method II (USS):** Uniform Snapshot Sampling + SVD.
+     - **Method III (BCSS):** Logarithmic Boundary-Clustered Snapshot Sampling + SVD.
+     - **Method IV (Greedy — Proposed):** Exact Strain-Energy-Norm Adaptive Greedy Sampling with twice-applied Modified Gram–Schmidt (MGS) orthonormalization ($\|\mathbf{V}_k^\top \mathbf{V}_k - \mathbf{I}\|_F \le 2.53 \times 10^{-15}$) and priority-ordered basis retention.
+2. **Traditional Displacement-Only ROM Studio (Method I Baseline)** — `Traditional_Displacement_ROM_Method_I.py`
+   - Conventional Galerkin POD-ROM baseline that projects only the displacement field and performs full element-level strain–displacement differentiation and Gauss-point extrapolation online.
+3. **Automated Headless Benchmark & Dataset Generator** — `manuscript_data_generation.py`
+   - Reproduces all 3-tier Hexa20 benchmarks (**Light:** `30×4×4` / `480` elems; **Medium:** `50×5×5` / `1,250` elems; **Dense:** `150×6×6` / `5,400` elems / `82,299` DOFs), out-of-span 50-case rank-independence audits across all three boundary conditions (**Cantilever**, **Fixed-Fixed**, **Simply Supported**), Supplementary Material diagnostics (**Figs. S1–S4**, **Tables S1–S2**, including 3D deformed Hexa20 stress contours), and multi-sheet `.xlsx` data exports.
 
 ---
 
-## Features
+## Key Highlights (v2.0.0)
 
-- **3D Solid Continuum Elements**: `Hexa8`, `Hexa20` (Full 27-pt, Reduced 8-pt, Irons 14-pt), `Tet4`, `Tet10`
-- **Boundary Conditions**: Cantilever, Fixed-Fixed, Simply Supported, Elastic Foundation (Winkler surface quadrature)
-- **Snapshot Sampling Strategies**: Uniform Snapshot Sampling (`USS`) and Boundary-Clustered Snapshot Sampling (`BCSS`)
-- **Stress Recovery**: Gauss-point stress extrapolation with weighted nodal averaging across all 6 Cauchy stress components ($\sigma_{xx}, \sigma_{yy}, \sigma_{zz}, \tau_{xy}, \tau_{yz}, \tau_{zx}$), von Mises, Max Principal, and Tresca failure criteria
-- **7-Step Interactive Workflow**:
-  1. Geometry & Meshing
-  2. Loads & Boundary Conditions
-  3. Full-Order Model (FOM) Solver & Equilibrium Verification
-  4. 3D Post-Processing & Failure Safety Factor Contours
-  5. Offline ROM Training & SVD Energy Spectrum Analysis
-  6. Single-Load ROM vs. FEM Validation (Full-Domain & Singular-Zone-Excluded NMAE)
-  7. Multi-Load Out-of-Span Generalization & Rank Independence Study (50 Unseen Cases + CSV Export)
+- **Exact Strain-Energy-Norm Greedy Sampling (Method IV):** Eliminates displacement-amplitude bias by normalizing compliance error against exact strain energy ($\eta_E = \sqrt{1 - c_{\mathrm{rom}}/c_{\mathrm{exact}}}$), cutting Dense low-rank worst-case stress errors by **2.8–7.7×** across all boundary conditions while automatically discovering boundary layers without manual tuning.
+- **Real-Time 3D Stress Reconstruction:** On the Dense **82,299-DOF** Hexa20 mesh (`r = 40`), Dual-ROM achieves a **1,751.6× cumulative online speedup** (`5.01 ms` vs. `8.78 s` FOM; vs. `57.1×` for Traditional Method I) and breaks even on total offline training cost (`10.01 s` USS, `9.71 s` BCSS, `21.62 s` Greedy) after just **2–3 online queries**.
+- **Consistent Quadratic Load Quadrature:** Automatic element-order detection applying consistent `1:4:1` Simpson quadrature for `Hexa20` and `1:1` trapezoidal quadrature for `Hexa8` along transverse line-contact loads.
+- **Support-Preserving Singular-Zone Exclusion ($R > 2h$):** Evaluates both full-domain and singular-zone-excluded stress NMAE while keeping clamped/pinned support boundaries fully evaluated.
+- **Strict Out-of-Span Verification:** Quantifies numerical rank of $\mathbf{F}_{\mathrm{train}}$ and certifies unseen test loads satisfying $\operatorname{rank}([\mathbf{F}_{\mathrm{train}}, \mathbf{f}_{\mathrm{test}}]) = \operatorname{rank}(\mathbf{F}_{\mathrm{train}}) + 1$.
 
 ---
 
 ## Quick Start
 
 ```bash
-# Clone the repository
+# 1. Clone the repository
 git clone https://github.com/soepyaeaung13579-cyber/Dual-ROM.git
 cd Dual-ROM
 
-# Install dependencies (virtual environment recommended)
+# 2. Install dependencies (virtual environment recommended)
 pip install -r requirements.txt
 
-# Run the Dual-ROM studio (Method II & Method III)
-python "Dual_ROM_Method_II_III.py"
+# 3. Launch the interactive 3D Dual-Basis ROM Studio (Methods II–IV)
+python Dual_Bais_ROM.py
 
-# Or run the Traditional Displacement ROM baseline (Method I)
-python "Traditional_Displacement_ROM_Method_I.py"
+# 4. Launch the Traditional Displacement ROM Baseline (Method I)
+python Traditional_Displacement_ROM_Method_I.py
 ```
+
+### Reproducing Manuscript & Supplementary Figures and Excel Datasets
+
+```bash
+# Fast verification run (~25 s)
+python manuscript_data_generation.py --mode quick
+
+# Full publication benchmark (Light 480, Medium 1,250, Dense 5,400 Hexa20 + Supplementary S1–S4)
+python manuscript_data_generation.py --mode full
+
+# Supplementary Material only (Figs. S1–S4 & Tables S1–S2, ~40 s)
+python manuscript_data_generation.py --mode supp
+```
+
+All generated 300-DPI figures and Excel workbooks (`Manuscript_All_Figure_Data.xlsx`, `Supplementary_Material_Data.xlsx`) are saved to `manuscript_figures/`.
 
 ---
 
@@ -74,12 +74,13 @@ python "Traditional_Displacement_ROM_Method_I.py"
 
 ```text
 .
-├── Dual_ROM_Method_II_III.py                # Dual-ROM Studio (Methods II & III)
-├── Traditional_Displacement_ROM_Method_I.py # Traditional Displacement ROM Studio (Method I)
-├── requirements.txt                         # Python package dependencies
-├── CITATION.cff                             # GitHub Citation metadata file
+├── Dual_Bais_ROM.py                         # Interactive 3D Dual-Basis ROM Studio (Methods II–IV)
+├── Traditional_Displacement_ROM_Method_I.py # Interactive 3D Traditional ROM Baseline (Method I)
+├── manuscript_data_generation.py            # Automated headless benchmark & Excel/figure generator
+├── requirements.txt                         # Python dependencies
+├── CITATION.cff                             # GitHub Citation metadata ("Cite this repository")
 ├── LICENSE                                  # MIT License
-├── .gitignore
+├── .gitignore                               # Excludes generated figures, caches, and .docx files
 └── README.md                                # Project documentation
 ```
 
@@ -87,26 +88,25 @@ python "Traditional_Displacement_ROM_Method_I.py"
 
 ## Citation
 
-If you use this software or methodology in your research, please cite both the research article and software repository below (or click **"Cite this repository"** on the GitHub sidebar):
+If you use this codebase or methodology in your research, please use GitHub's **"Cite this repository"** button (powered by [CITATION.cff](CITATION.cff)) or cite the following BibTeX entries:
 
 ### Journal Article (BibTeX)
 ```bibtex
-@article{dual_rom_amses2026,
-  title   = {Dual-Field Reduced-Order Modeling for Load-Agnostic Static Simulation and Boundary Stress Reconstruction},
-  author  = {Aung, Soe Pyae and {CSE Lab}},
-  journal = {Advanced Modeling and Simulation in Engineering Sciences},
+@article{aung2026dualbasisrom,
+  title   = {Dual-Basis Reduced-Order Modeling with Strain-Energy-Norm Greedy and Boundary-Clustered Snapshot Curation for Load-Agnostic 3D Structural Stress Reconstruction},
+  author  = {Aung, Soe Pyae and Thongsri, Jatuporn},
   year    = {2026},
-  note    = {Manuscript ID: ee109cb6-ccc0-4afc-89aa-6dd49290c89a}
+  note    = {Manuscript submitted for publication}
 }
 ```
 
 ### Software Repository (BibTeX)
 ```bibtex
-@software{dual_rom_software2026,
-  title   = {Dual-ROM: Dual-Field Reduced-Order Modeling Framework for 3D Structural Simulation and Boundary Stress Reconstruction},
-  author  = {Aung, Soe Pyae and {CSE Lab}},
+@software{aung2026dualrom_software,
+  title   = {Dual-ROM: Open-Source 3D Dual-Basis Reduced-Order Modeling and Strain-Energy-Norm Greedy Simulation Suite},
+  author  = {Aung, Soe Pyae and Thongsri, Jatuporn},
   year    = {2026},
-  version = {1.1.0},
+  version = {2.0.0},
   url     = {https://github.com/soepyaeaung13579-cyber/Dual-ROM}
 }
 ```

@@ -3,7 +3,8 @@ message: "If you use this software or methodology in your research, please cite 
 type: software
 title: "Dual-Basis Reduced-Order Modeling with Strain-Energy-Norm Greedy and Boundary-Clustered Snapshot Curation for Load-Agnostic 3D Structural Stress Reconstruction"
 version: 2.0.0
-date-released: 2026-12-29
+doi: 10.5281/zenodo.25780843
+date-released: 2026-12-30
 license: MIT
 repository-code: "https://github.com/soepyaeaung13579-cyber/Dual-ROM"
 url: "https://github.com/soepyaeaung13579-cyber/Dual-ROM"

@@ -1,5 +1,6 @@
 # Dual-Basis Reduced-Order Modeling with Strain-Energy-Norm Greedy and Boundary-Clustered Snapshot Curation
 
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25780843.svg)](https://doi.org/10.5281/zenodo.25780843)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-green.svg)](https://www.python.org/)
 
@@ -103,11 +104,13 @@ If you use this codebase or methodology in your research, please use GitHub's **
 ### Software Repository (BibTeX)
 ```bibtex
 @software{aung2026dualrom_software,
-  title   = {Dual-ROM: Open-Source 3D Dual-Basis Reduced-Order Modeling and Strain-Energy-Norm Greedy Simulation Suite},
-  author  = {Aung, Soe Pyae and Thongsri, Jatuporn},
-  year    = {2026},
-  version = {2.0.0},
-  url     = {https://github.com/soepyaeaung13579-cyber/Dual-ROM}
+  title     = {Dual-ROM: Open-Source 3D Dual-Basis Reduced-Order Modeling and Strain-Energy-Norm Greedy Simulation Suite},
+  author    = {Aung, Soe Pyae and Thongsri, Jatuporn},
+  year      = {2026},
+  publisher = {Zenodo},
+  version   = {2.0.0},
+  doi       = {10.5281/zenodo.25780843},
+  url       = {https://doi.org/10.5281/zenodo.25780843}
 }
 ```
 
